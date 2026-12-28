@@ -8,6 +8,7 @@
 #include <d3d9.h>
 #include <Xinput.h>
 #pragma comment(lib, "xinput9_1_0.lib")
+#pragma comment(lib, "d3d9.lib")
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>

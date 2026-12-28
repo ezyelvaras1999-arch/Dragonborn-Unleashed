@@ -15,7 +15,7 @@ Versão: 0.3.0-dev. Licença: GPL-3.0 (ver `LICENSE`).
 - `.github/workflows/build.yml` compila com MSVC e monta o pacote.
 
 ## Estado
-- O módulo de movimento ainda traz código herdado que não é usado (menu ImGui, TK Dodge, ponte Theia). Será removido em passos validados pelo build.
+- O módulo de movimento foi limpo: já não tem menu ImGui, TK Dodge, ponte Theia, Detours nem código de natação/cavalo que não era usado. Natação e cavalo voltam mais tarde, escritos de raiz.
 - O corpo é seguro no alvo no fim do update da câmara de 3.ª pessoa (um só escritor por frame). A thread de lock ainda escreve em paralelo até à próxima entrega.
 - O cavalo usa a câmara do jogo nesta fase.
 - Assets externos mantêm os nomes originais: `SoftTargetDot` (widget) e `SoftTarget\LockOnReticle.swf`.
