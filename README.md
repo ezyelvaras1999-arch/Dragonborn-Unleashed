@@ -1,1 +1,21 @@
-# Dragonborn-Unleashed
+# Dragonborn Unleashed
+
+Plugin SKSE único para **Skyrim LE 1.9.32 (SKSE 1.7.3)**: lock-on e auto-aim, movimento direcional e câmara livre (TDM), sensores de ambiente e controlos de combate, num só DLL e num só menu (**KHA-OS**). Sem Papyrus, sem MCM.
+
+Versão: 0.3.0-dev. Licença: GPL-3.0 (ver `LICENSE`).
+
+## Instalar
+1. Em *Actions* corra o workflow **Dragonborn Unleashed LE** (ou faça push) e baixe o artefacto `DragonbornUnleashed-instalacao`.
+2. Instale o zip no MO2. Plugins: `Keytrace.esp` e `DragonbornUnleashedEnv.esp`.
+3. Log: `Documentos\My Games\Skyrim\SKSE\DragonbornUnleashed.log`. Definições: `SKSE\Plugins\DragonbornUnleashed.ini` (secção `[DragonbornUnleashed]`; movimento em `[Movement.*]`).
+
+## Estrutura
+- `src/` código: `DragonbornUnleashed.cpp` (plugin), `move/` (módulo de movimento/câmara), `KhaosHost.h` (menu KHA-OS).
+- `dist/Data/` ficheiros que entram no pacote (ESP, ini).
+- `.github/workflows/build.yml` compila com MSVC e monta o pacote.
+
+## Estado
+- O módulo de movimento ainda traz código herdado que não é usado (menu ImGui, TK Dodge, ponte Theia). Será removido em passos validados pelo build.
+- O corpo é seguro no alvo no fim do update da câmara de 3.ª pessoa (um só escritor por frame). A thread de lock ainda escreve em paralelo até à próxima entrega.
+- O cavalo usa a câmara do jogo nesta fase.
+- Assets externos mantêm os nomes originais: `SoftTargetDot` (widget) e `SoftTarget\LockOnReticle.swf`.
