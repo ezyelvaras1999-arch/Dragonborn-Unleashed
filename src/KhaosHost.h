@@ -148,6 +148,8 @@ namespace KhaosHost
 		DWORD tabBg;
 		DWORD tabActive;
 		uint32_t lastGen;
+		float    scale;
+		DWORD    popupBg;
 
 		Theme() :
 			bg(0xEE141920u),
@@ -165,7 +167,9 @@ namespace KhaosHost
 			offBg(0xFF7A3232u),
 			tabBg(0xFF1C242Fu),
 			tabActive(0xFF324863u),
-			lastGen(0)
+			lastGen(0),
+			scale(1.0f),
+			popupBg(0xF8141920u)
 		{}
 	};
 
@@ -204,6 +208,7 @@ namespace KhaosHost
 		snap.apiVersion = KHAOS_UI_THEME_API_VERSION;
 		snap.structSize = sizeof(snap);
 		if(!getSnap(&snap)) return;
+		if(snap.uiScale > 0.5f && snap.uiScale < 4.0f) t.scale = snap.uiScale;
 		if(snap.colorCount > KHAOS_UI_COLOR_WINDOW_BG)     t.bg        = Float4ToD3D(snap.colors[KHAOS_UI_COLOR_WINDOW_BG], 0.94f);
 		if(snap.colorCount > KHAOS_UI_COLOR_TITLE_BG)      t.header    = Float4ToD3D(snap.colors[KHAOS_UI_COLOR_TITLE_BG], 0.98f);
 		if(snap.colorCount > KHAOS_UI_COLOR_BORDER)        t.border    = Float4ToD3D(snap.colors[KHAOS_UI_COLOR_BORDER], 0.95f);
@@ -214,6 +219,7 @@ namespace KhaosHost
 		if(snap.colorCount > KHAOS_UI_COLOR_TAB)           t.tabBg     = Float4ToD3D(snap.colors[KHAOS_UI_COLOR_TAB], 0.90f);
 		if(snap.colorCount > KHAOS_UI_COLOR_TAB_ACTIVE)    t.tabActive = Float4ToD3D(snap.colors[KHAOS_UI_COLOR_TAB_ACTIVE], 1.0f);
 		if(snap.colorCount > KHAOS_UI_COLOR_SLIDER_GRAB)   t.accent    = Float4ToD3D(snap.colors[KHAOS_UI_COLOR_SLIDER_GRAB], 1.0f);
+		if(snap.colorCount > KHAOS_UI_COLOR_POPUP_BG)      t.popupBg   = Float4ToD3D(snap.colors[KHAOS_UI_COLOR_POPUP_BG], 0.97f);
 	}
 
 	// ------------------------------------------------------------------ Menu model
@@ -355,13 +361,13 @@ inline const std::vector<MenuItem> & Items()
     add({ 0, kChoice, Tr("Language", "Idioma", "Idioma"), "DragonbornUnleashed", "Language", 0, 2, 1, 0, nullptr, ChoicesLanguage(), 3, kActNone }, 0);
     add({ 0, kChoice, Tr("Profile", "Perfil", "Perfil"), "DragonbornUnleashed", "FreeCamEnabled", 0, 1, 1, 1, nullptr, profiles, 2, kActNone }, 0);
     add({ 0, kToggle, Tr("AutoAim (FreeCam)", "AutoAim (FreeCam)", "AutoAim (FreeCam)"), "DragonbornUnleashed", "AutoAimEnabled", 0, 1, 1, 1, nullptr, nullptr, 0, kActNone }, 0);
-    add({ 0, kBind, Tr("Lock key", "Tecla do lock", "Tecla del lock"), "DragonbornUnleashed", "LockKey", 0, 260, 1, 33, nullptr, nullptr, 0, kActNone }, 1);
-    add({ 0, kBind, Tr("Switch target key", "Tecla de trocar alvo", "Tecla de cambiar objetivo"), "DragonbornUnleashed", "LockSwitchKey", 0, 260, 1, 258, nullptr, nullptr, 0, kActNone }, 1);
-    add({ 0, kBind, Tr("Free look key", "Tecla de olhar livre", "Tecla de mirada libre"), "DragonbornUnleashed", "LockFreeLookKey", 0, 255, 1, 42, nullptr, nullptr, 0, kActNone }, 1);
-    add({ 0, kBind, Tr("Movement learning key (Shift + key)", "Aprender movimento (Shift + tecla)", "Aprender movimiento (Shift + tecla)"), "DragonbornUnleashed", "MoveLearnKey", 0, 255, 1, 68, nullptr, nullptr, 0, kActNone }, 1);
-    add({ 0, kBind, Tr("Aim adjustment up", "Ajustar mira para cima", "Ajustar mira arriba"), "DragonbornUnleashed", "AimAdjustUpKey", 0, 255, 1, 201, nullptr, nullptr, 0, kActNone }, 1);
-    add({ 0, kBind, Tr("Aim adjustment down", "Ajustar mira para baixo", "Ajustar mira abajo"), "DragonbornUnleashed", "AimAdjustDownKey", 0, 255, 1, 209, nullptr, nullptr, 0, kActNone }, 1);
-    add({ 0, kBind, Tr("Switch camera shoulder", "Trocar ombro da camera", "Cambiar hombro de camara"), "DragonbornUnleashed", "BowShoulderSwapKey", 0, 255, 1, 18, nullptr, nullptr, 0, kActNone }, 1);
+    add({ 0, kBind, Tr("Lock key", "Tecla do lock", "Tecla del lock"), "DragonbornUnleashed", "LockKey", 0, 33280, 1, 33, nullptr, nullptr, 0, kActNone }, 1);
+    add({ 0, kBind, Tr("Switch target key", "Tecla de trocar alvo", "Tecla de cambiar objetivo"), "DragonbornUnleashed", "LockSwitchKey", 0, 33280, 1, 258, nullptr, nullptr, 0, kActNone }, 1);
+    add({ 0, kBind, Tr("Free look key", "Tecla de olhar livre", "Tecla de mirada libre"), "DragonbornUnleashed", "LockFreeLookKey", 0, 33280, 1, 42, nullptr, nullptr, 0, kActNone }, 1);
+    add({ 0, kBind, Tr("Movement learning key (Shift + key)", "Aprender movimento (Shift + tecla)", "Aprender movimiento (Shift + tecla)"), "DragonbornUnleashed", "MoveLearnKey", 0, 33280, 1, 68, nullptr, nullptr, 0, kActNone }, 1);
+    add({ 0, kBind, Tr("Aim adjustment up", "Ajustar mira para cima", "Ajustar mira arriba"), "DragonbornUnleashed", "AimAdjustUpKey", 0, 33280, 1, 201, nullptr, nullptr, 0, kActNone }, 1);
+    add({ 0, kBind, Tr("Aim adjustment down", "Ajustar mira para baixo", "Ajustar mira abajo"), "DragonbornUnleashed", "AimAdjustDownKey", 0, 33280, 1, 209, nullptr, nullptr, 0, kActNone }, 1);
+    add({ 0, kBind, Tr("Switch camera shoulder", "Trocar ombro da camera", "Cambiar hombro de camara"), "DragonbornUnleashed", "BowShoulderSwapKey", 0, 33280, 1, 18, nullptr, nullptr, 0, kActNone }, 1);
     add({ 0, kToggle, Tr("Detailed diagnostics", "Diagnostico detalhado", "Diagnostico detallado"), "DragonbornUnleashed", "Probe", 0, 1, 1, 0, nullptr, nullptr, 0, kActNone }, 2);
     add({ 0, kToggle, Tr("Detailed log", "Log detalhado", "Log detallado"), "DragonbornUnleashed", "Verbose", 0, 1, 1, 0, nullptr, nullptr, 0, kActNone }, 2);
     add({ 0, kToggle, Tr("Frame time in log", "Tempo de frame no log", "Tiempo de frame en log"), "DragonbornUnleashed", "FrameTimeLog", 0, 1, 1, 1, nullptr, nullptr, 0, kActNone }, 2);
@@ -451,8 +457,6 @@ inline std::vector<int> TabItems(int tab)
 		bool  draggingMove;
 		bool  draggingResize;
 		int   activeSliderIdx; // index into Items(), or -1
-		int   captureItem;
-		SHORT captureDown[256];
 		int   dragDX, dragDY;
 		int   resizeStartW, resizeStartH, resizeStartX, resizeStartY;
 		int   mouseX, mouseY;
@@ -472,7 +476,7 @@ inline std::vector<int> TabItems(int tab)
 			tab(0), selected(0), scroll(0),
 			panelX(0), panelY(0), panelW(700), panelH(500),
 			positioned(false), draggingMove(false), draggingResize(false),
-			activeSliderIdx(-1), captureItem(-1), dragDX(0), dragDY(0),
+			activeSliderIdx(-1), dragDX(0), dragDY(0),
 			resizeStartW(700), resizeStartH(500), resizeStartX(0), resizeStartY(0),
 			mouseX(640), mouseY(360), screenW(1280), screenH(720),
 			savedFlash(false), statusUntil(0), polledLmb(false),
@@ -493,6 +497,8 @@ inline std::vector<int> TabItems(int tab)
 		st.statusUntil = GetTickCount() + 2600;
 	}
 
+	inline void CaptureCancel();
+
 	inline void ToggleMenu()
 	{
 		const LONG prev = InterlockedCompareExchange(&OpenFlag(), 0, 0);
@@ -502,7 +508,7 @@ inline std::vector<int> TabItems(int tab)
 		st.draggingMove = false;
 		st.draggingResize = false;
 		st.activeSliderIdx = -1;
-		st.captureItem = -1;
+		CaptureCancel();
 		st.savedFlash = false;
 		if(next)
 		{
@@ -518,7 +524,7 @@ inline std::vector<int> TabItems(int tab)
 		st.draggingMove = false;
 		st.draggingResize = false;
 		st.activeSliderIdx = -1;
-		st.captureItem = -1;
+		CaptureCancel();
 		InterlockedExchange(&OpenFlag(), 0);
 	}
 
@@ -584,12 +590,44 @@ inline std::vector<int> TabItems(int tab)
 		NotifyChanged();
 	}
 
-	inline void BeginBindCapture(const MenuItem & it)
+	// ------------------------------------------------------------------ Captura de input (teclado, rato e comando)
+	// Uma so rotina para o menu proprio e para a pagina do KHA-OS.
+	// - uma thread so existe enquanto a captura esta armada: le o estado a cada 16 ms (GetAsyncKeyState + XInput);
+	// - 250 ms de espera depois de armar (o clique/tecla que armou nao conta);
+	// - Esc cancela, Tab e ignorado, Retrocesso limpa a tecla;
+	// - o jogo ignora o input enquanto esta armada (e 400 ms depois), ver CaptureBlocksGame();
+	// - quem grava no .ini e o thread do jogo (CaptureCommit), nunca a thread de leitura.
+	// Valores guardados: teclado = codigo DIK (0..255), rato = 256 + botao, comando = 512 + botao do jogo
+	// (os bits do XInput; gatilho esquerdo 9 e direito 10).
+	enum { kCapCooldownMs = 250, kCapTimeoutMs = 15000, kCapTailMs = 400, kCapPadBase = 512 };
+
+	struct CaptureState
 	{
-		MenuState & st = St();
-		st.captureItem = (int)(&it - Items().data());
-		for(int vk = 0; vk < 256; ++vk) st.captureDown[vk] = GetAsyncKeyState(vk) & 0x8000;
-		SetStatus(Tr("Press a key or mouse button. Esc cancels.", "Prima uma tecla ou botao. Esc cancela.", "Pulse una tecla. Esc cancela."));
+		volatile LONG armed;		// 1 enquanto espera input
+		volatile LONG item;			// indice em Items()
+		volatile LONG armTick;
+		volatile LONG tailUntil;	// o jogo continua a ignorar o input ate esta hora
+		volatile LONG result;		// valor a gravar
+		volatile LONG done;			// 0 nada, 1 gravar, 2 cancelado, 3 sem resposta
+		volatile LONG thread;		// 1 enquanto a thread existe
+	};
+
+	inline CaptureState & Cap() { static CaptureState s = {}; return s; }
+
+	inline bool CaptureArmed() { return InterlockedCompareExchange(&Cap().armed, 0, 0) != 0; }
+
+	inline int CaptureItemIndex()
+	{
+		CaptureState & c = Cap();
+		return InterlockedCompareExchange(&c.armed, 0, 0) ? (int)InterlockedCompareExchange(&c.item, 0, 0) : -1;
+	}
+
+	// true enquanto o jogo deve ignorar o input (armada, mais uma cauda curta: o evento da propria tecla ainda pode chegar)
+	inline bool CaptureBlocksGame()
+	{
+		CaptureState & c = Cap();
+		if(InterlockedCompareExchange(&c.armed, 0, 0)) return true;
+		return (LONG)((DWORD)InterlockedCompareExchange(&c.tailUntil, 0, 0) - GetTickCount()) > 0;
 	}
 
 	inline int BindCodeFromVk(UINT vk)
@@ -607,36 +645,200 @@ inline std::vector<int> TabItems(int tab)
 		return (int)((scan & 0xFF) | ((scan & 0xFF00) == 0xE000 ? 0x80 : 0));
 	}
 
-	inline bool PollBindCapture()
+	inline void FormatBind(int code, char * out, size_t outSz)
 	{
-		MenuState & st = St();
-		if(st.captureItem < 0) return false;
-		DWORD pid = 0;
-		GetWindowThreadProcessId(GetForegroundWindow(), &pid);
-		if(pid != GetCurrentProcessId()) { st.captureItem = -1; return true; }
-		for(UINT vk = 1; vk < 255; ++vk)
+		if(code <= 0) { sprintf_s(out, outSz, "--"); return; }
+		if(code >= 256 && code <= 260) { sprintf_s(out, outSz, "Mouse %d", code - 255); return; }
+		if(code >= kCapPadBase)
 		{
-			const SHORT down = GetAsyncKeyState((int)vk) & 0x8000;
-			const bool edge = down && !st.captureDown[vk];
-			st.captureDown[vk] = down;
-			if(!edge) continue;
-			if(vk == VK_ESCAPE) { st.captureItem = -1; SetStatus("Capture cancelled"); return true; }
-			const MenuItem & it = Items()[st.captureItem];
-			if(vk <= VK_XBUTTON2 && vk != VK_BACK && strcmp(it.key, "LockKey") && strcmp(it.key, "LockSwitchKey")) continue;
-			const int code = vk == VK_BACK ? 0 : BindCodeFromVk(vk);
-			if(code < 0) continue;
-			WriteIniI(it.sec, it.key, code);
-			st.captureItem = -1;
-			NotifyChanged();
-			SetStatus(Tr("Binding saved", "Controlo guardado", "Control guardado"));
-			return true;
+			const char * n = nullptr;
+			switch(code - kCapPadBase)
+			{
+				case 0x0001: n = "D-Pad Up"; break;
+				case 0x0002: n = "D-Pad Down"; break;
+				case 0x0004: n = "D-Pad Left"; break;
+				case 0x0008: n = "D-Pad Right"; break;
+				case 0x0010: n = "Start"; break;
+				case 0x0020: n = "Back"; break;
+				case 0x0040: n = "L3"; break;
+				case 0x0080: n = "R3"; break;
+				case 0x0100: n = "LB"; break;
+				case 0x0200: n = "RB"; break;
+				case 0x1000: n = "A"; break;
+				case 0x2000: n = "B"; break;
+				case 0x4000: n = "X"; break;
+				case 0x8000: n = "Y"; break;
+				case 9:      n = "LT"; break;
+				case 10:     n = "RT"; break;
+			}
+			if(n) sprintf_s(out, outSz, "Pad %s", n); else sprintf_s(out, outSz, "Pad %d", code - kCapPadBase);
+			return;
 		}
+		char name[64] = {};
+		const LONG param = ((code & 0x7F) << 16) | ((code & 0x80) ? (1 << 24) : 0);
+		if(GetKeyNameTextA(param, name, sizeof(name))) sprintf_s(out, outSz, "%s", name);
+		else sprintf_s(out, outSz, "%d", code);
+	}
+
+	typedef DWORD (WINAPI * PadGetStateFn)(DWORD, XINPUT_STATE *);
+
+	// XInput carregado so quando a captura corre (sem dependencia fixa de uma versao da DLL)
+	inline PadGetStateFn PadApi()
+	{
+		static PadGetStateFn fn = []() -> PadGetStateFn
+		{
+			static const char * dlls[] = { "xinput1_4.dll", "xinput1_3.dll", "xinput9_1_0.dll" };
+			for(int i = 0; i < 3; ++i)
+			{
+				HMODULE m = LoadLibraryA(dlls[i]);
+				if(!m) continue;
+				FARPROC p = GetProcAddress(m, "XInputGetState");
+				if(p) return (PadGetStateFn)p;
+			}
+			return nullptr;
+		}();
+		return fn;
+	}
+
+	struct CapSnap
+	{
+		bool key[256];
+		WORD pad;
+		bool lt, rt;
+	};
+
+	inline void CapRead(CapSnap & s)
+	{
+		for(int vk = 0; vk < 256; ++vk) s.key[vk] = vk >= 1 && vk < 255 && (GetAsyncKeyState(vk) & 0x8000) != 0;
+		s.pad = 0; s.lt = false; s.rt = false;
+		PadGetStateFn api = PadApi();
+		if(!api) return;
+		XINPUT_STATE x;
+		ZeroMemory(&x, sizeof(x));
+		if(api(0, &x) != ERROR_SUCCESS) return;
+		s.pad = x.Gamepad.wButtons;
+		s.lt = x.Gamepad.bLeftTrigger > 100;
+		s.rt = x.Gamepad.bRightTrigger > 100;
+	}
+
+	inline void CapFinish(LONG what)
+	{
+		CaptureState & c = Cap();
+		InterlockedExchange(&c.done, what);
+		InterlockedExchange(&c.tailUntil, (LONG)(GetTickCount() + kCapTailMs));
+		InterlockedExchange(&c.armed, 0);
+	}
+
+	inline DWORD WINAPI CaptureThreadProc(LPVOID)
+	{
+		static const WORD padBits[] = { 0x0001, 0x0002, 0x0004, 0x0008, 0x0010, 0x0020, 0x0040, 0x0080, 0x0100, 0x0200, 0x1000, 0x2000, 0x4000, 0x8000 };
+		CaptureState & c = Cap();
+		for(;;)
+		{
+			CapSnap prev;
+			CapRead(prev);
+			while(InterlockedCompareExchange(&c.armed, 0, 0))
+			{
+				Sleep(16);
+				if(!InterlockedCompareExchange(&c.armed, 0, 0)) break;	// cancelada de fora
+				const DWORD age = GetTickCount() - (DWORD)InterlockedCompareExchange(&c.armTick, 0, 0);
+				if(age > (DWORD)kCapTimeoutMs) { CapFinish(3); break; }
+
+				CapSnap cur;
+				CapRead(cur);
+				DWORD pid = 0;
+				GetWindowThreadProcessId(GetForegroundWindow(), &pid);
+				if(age < (DWORD)kCapCooldownMs || pid != GetCurrentProcessId()) { prev = cur; continue; }
+
+				bool cancel = false;
+				int code = -1;
+				for(int vk = 1; vk < 255 && !cancel && code < 0; ++vk)
+				{
+					if(!cur.key[vk] || prev.key[vk]) continue;
+					if(vk == VK_ESCAPE) { cancel = true; break; }
+					if(vk == VK_TAB || vk == VK_CANCEL || vk == VK_SHIFT || vk == VK_CONTROL || vk == VK_MENU || vk == VK_LWIN || vk == VK_RWIN) continue;
+					if(vk == VK_BACK) { code = 0; break; }
+					const int bc = BindCodeFromVk((UINT)vk);
+					if(bc >= 0) code = bc;
+				}
+				if(!cancel && code < 0)
+				{
+					for(int i = 0; i < (int)(sizeof(padBits) / sizeof(padBits[0])); ++i)
+						if((cur.pad & padBits[i]) && !(prev.pad & padBits[i])) { code = kCapPadBase + padBits[i]; break; }
+					if(code < 0 && cur.lt && !prev.lt) code = kCapPadBase + 9;
+					if(code < 0 && cur.rt && !prev.rt) code = kCapPadBase + 10;
+				}
+				prev = cur;
+				if(cancel) { CapFinish(2); break; }
+				if(code >= 0) { InterlockedExchange(&c.result, code); CapFinish(1); break; }
+			}
+			InterlockedExchange(&c.thread, 0);
+			// se armaram outra vez enquanto a thread terminava, continua (sem ficar presa)
+			if(!(InterlockedCompareExchange(&c.armed, 0, 0) && InterlockedCompareExchange(&c.thread, 1, 0) == 0)) break;
+		}
+		return 0;
+	}
+
+	inline bool ArmCapture(int itemIdx)
+	{
+		CaptureState & c = Cap();
+		if(itemIdx < 0 || itemIdx >= (int)Items().size()) return false;
+		if(InterlockedCompareExchange(&c.armed, 0, 0)) return false;
+		InterlockedExchange(&c.item, (LONG)itemIdx);
+		InterlockedExchange(&c.armTick, (LONG)GetTickCount());
+		InterlockedExchange(&c.done, 0);
+		InterlockedExchange(&c.armed, 1);
+		if(InterlockedCompareExchange(&c.thread, 1, 0) == 0)
+		{
+			HANDLE h = CreateThread(nullptr, 0, CaptureThreadProc, nullptr, 0, nullptr);
+			if(h) CloseHandle(h);
+			else { InterlockedExchange(&c.thread, 0); InterlockedExchange(&c.armed, 0); return false; }
+		}
+		SetStatus(Tr("Press a key, mouse button or gamepad button. Esc cancels.", "Prima uma tecla, botao do rato ou do comando. Esc cancela.", "Pulse una tecla, boton o mando. Esc cancela."));
 		return true;
+	}
+
+	inline void CaptureCancel()
+	{
+		InterlockedExchange(&Cap().armed, 0);
+	}
+
+	// Chamado pela thread do jogo (receptor de input) ou pelo desenho do menu proprio.
+	// 0 = nada a fazer, 1 = tecla gravada no .ini, 2 = cancelada / sem resposta (so as etiquetas mudam)
+	inline int CaptureCommit()
+	{
+		CaptureState & c = Cap();
+		if(!InterlockedCompareExchange(&c.done, 0, 0)) return 0;
+		const LONG d = InterlockedExchange(&c.done, 0);
+		if(!d) return 0;
+		if(d != 1)
+		{
+			SetStatus(d == 2 ? Tr("Capture cancelled", "Captura cancelada", "Captura cancelada") : Tr("No input received", "Sem resposta", "Sin respuesta"));
+			return 2;
+		}
+		const int idx = (int)InterlockedCompareExchange(&c.item, 0, 0);
+		if(idx < 0 || idx >= (int)Items().size()) return 2;
+		const MenuItem & it = Items()[idx];
+		const int code = (int)InterlockedCompareExchange(&c.result, 0, 0);
+		WriteIniI(it.sec, it.key, code);
+		NotifyChanged();
+		char name[64];
+		FormatBind(code, name, sizeof(name));
+		char msg[128];
+		sprintf_s(msg, sizeof(msg), "%s: %s", Tr("Binding saved", "Controlo guardado", "Control guardado"), name);
+		SetStatus(msg);
+		if(Cbs().onLog)
+		{
+			char line[160];
+			sprintf_s(line, sizeof(line), "KHA-OS: binding saved: %s = %d (%s)", it.key, code, name);
+			Cbs().onLog(line);
+		}
+		return 1;
 	}
 
 	inline void StepItem(const MenuItem & it, int dir)
 	{
-		if(it.kind == kBind) { BeginBindCapture(it); return; }
+		if(it.kind == kBind) { ArmCapture((int)(&it - Items().data())); return; }
 		if(it.kind == kAction)
 		{
 			WriteValue(it, 0.0f);
@@ -665,14 +867,9 @@ inline std::vector<int> TabItems(int tab)
 	{
 		if(it.kind == kBind)
 		{
-			if(St().captureItem >= 0 && &it == &Items()[St().captureItem]) { sprintf_s(out, outSz, "%s", Tr("Press key...", "Prima uma tecla...", "Pulse una tecla...")); return; }
-			const int code = ReadIniI(it.sec, it.key, (int)it.defV);
-			if(code == 0) { sprintf_s(out, outSz, "--"); return; }
-			if(code >= 256 && code <= 260) { sprintf_s(out, outSz, "Mouse %d", code - 255); return; }
-			char name[64] = {};
-			const LONG param = ((code & 0x7F) << 16) | ((code & 0x80) ? (1 << 24) : 0);
-			if(GetKeyNameTextA(param, name, sizeof(name))) sprintf_s(out, outSz, "%s", name);
-			else sprintf_s(out, outSz, "%d", code);
+			const int ci = CaptureItemIndex();
+			if(ci >= 0 && &it == &Items()[ci]) { sprintf_s(out, outSz, "%s", Tr("Press key...", "Prima uma tecla...", "Pulse una tecla...")); return; }
+			FormatBind(ReadIniI(it.sec, it.key, (int)it.defV), out, outSz);
 		}
 		else if(it.kind == kToggle)
 		{
@@ -801,6 +998,41 @@ inline std::vector<int> TabItems(int tab)
 		AddTri(mx, my, mx, my + 19.0f, mx + 13.0f, my + 13.0f, 0xFF000000u);
 		AddTri(mx + 1.2f, my + 2.5f, mx + 1.2f, my + 16.5f, mx + 10.6f, my + 12.2f, 0xFFFFFFFFu);
 	}
+
+	// Janela pequena (tema ao vivo do KHA-OS) enquanto a captura espera input.
+	inline void AddCapturePopup(int width, int height)
+	{
+		const int idx = CaptureItemIndex();
+		if(idx < 0) return;
+		const Theme & t = Thm();
+		float s = t.scale;
+		if(s < 0.8f) s = 0.8f;
+		if(s > 2.0f) s = 2.0f;
+		const char * title = Tr("Press a key, mouse button or gamepad button", "Prima uma tecla, botao do rato ou do comando", "Pulse una tecla, boton o mando");
+		const char * hint = Tr("Esc cancels  |  Backspace clears  |  Tab is ignored", "Esc cancela  |  Retrocesso limpa  |  Tab e ignorado", "Esc cancela  |  Retroceso borra  |  Tab se ignora");
+		const char * what = Items()[idx].label;
+		float tw = MeasureText(title, 17.0f * s);
+		const float w2 = MeasureText(hint, 13.0f * s);
+		const float w3 = MeasureText(what, 15.0f * s);
+		if(w2 > tw) tw = w2;
+		if(w3 > tw) tw = w3;
+		const float w = tw + 56.0f * s;
+		const float h = 112.0f * s;
+		const float x = ((float)width - w) * 0.5f;
+		const float y = (float)height * 0.30f;
+		AddRect(x + 4.0f, y + 4.0f, w, h, 0x66000000u);
+		AddRect(x, y, w, h, t.popupBg);
+		AddBorder(x, y, w, h, 2.0f * s, t.accent);
+		AddText(x + (w - MeasureText(what, 15.0f * s)) * 0.5f, y + 14.0f * s, t.accent, what, 15.0f * s);
+		AddText(x + (w - MeasureText(title, 17.0f * s)) * 0.5f, y + 40.0f * s, t.text, title, 17.0f * s);
+		AddText(x + (w - MeasureText(hint, 13.0f * s)) * 0.5f, y + 68.0f * s, t.muted, hint, 13.0f * s);
+		const DWORD age = GetTickCount() - (DWORD)InterlockedCompareExchange(&Cap().armTick, 0, 0);
+		float left = 1.0f - (float)age / (float)kCapTimeoutMs;
+		if(left < 0.0f) left = 0.0f;
+		if(left > 1.0f) left = 1.0f;
+		AddRect(x + 16.0f * s, y + h - 16.0f * s, (w - 32.0f * s) * left, 4.0f * s, t.accent);
+	}
+
 
 	inline bool BuildAtlas(IDirect3DDevice9 * dev)
 	{
@@ -1170,7 +1402,7 @@ inline std::vector<int> TabItems(int tab)
 	inline void PollInputs(void * hwnd, int width, int height)
 	{
 		MenuState & st = St();
-		if(PollBindCapture()) return;
+		if(CaptureArmed()) return;
 		// Atualiza posicao real do rato mesmo se KHA-OS nao encaminhar WM_MOUSEMOVE
 		if(hwnd)
 		{
@@ -1232,12 +1464,19 @@ inline std::vector<int> TabItems(int tab)
 
 	inline void RenderFrame(void * hwnd, void * devicePtr, int width, int height)
 	{
-		if(!IsMenuOpen() || !devicePtr || width < 320 || height < 240) return;
+		const bool menuWas = IsMenuOpen();
+		const bool popup = CaptureArmed();
+		if((!menuWas && !popup) || !devicePtr || width < 320 || height < 240) return;
 
 		RefreshTheme();
-		ClampPanel(width, height);
-		PollInputs(hwnd, width, height);
-		if(!IsMenuOpen()) return;
+		if(menuWas)
+		{
+			CaptureCommit();
+			ClampPanel(width, height);
+			PollInputs(hwnd, width, height);
+		}
+		const bool menuOpen = menuWas && IsMenuOpen();
+		if(!menuOpen && !popup) return;
 
 		IDirect3DDevice9 * dev = (IDirect3DDevice9 *)devicePtr;
 		if(!BuildAtlas(dev)) return;
@@ -1250,6 +1489,8 @@ inline std::vector<int> TabItems(int tab)
 		const Theme & t = Thm();
 		Verts().clear();
 
+		if(menuOpen)
+		{
 		const float px = (float)st.panelX;
 		const float py = (float)st.panelY;
 		const float pw = (float)st.panelW;
@@ -1387,6 +1628,9 @@ inline std::vector<int> TabItems(int tab)
 
 		// Cursor proprio sempre por cima
 		AddCursor((float)st.mouseX, (float)st.mouseY);
+		}
+
+		if(popup) AddCapturePopup(width, height);
 
 		// Render em unico lote D3D9 dentro de BeginScene/EndScene
 		const HRESULT hrBegin = dev->BeginScene();
@@ -1444,7 +1688,7 @@ inline std::vector<int> TabItems(int tab)
 	{
 		if(!IsMenuOpen()) return false;
 		MenuState & st = St();
-		if(st.captureItem >= 0 && ((msg >= WM_MOUSEFIRST && msg <= WM_MOUSELAST) ||
+		if(CaptureArmed() && ((msg >= WM_MOUSEFIRST && msg <= WM_MOUSELAST) ||
 			(msg >= WM_KEYFIRST && msg <= WM_KEYLAST))) return true;
 
 		// Rato

@@ -37,7 +37,7 @@ extern "C" void __cdecl DU_MoveControl(const char*, bool);
 extern "C" void __cdecl DU_MoveStick(float, float);
 extern "C" void __cdecl DU_MoveClearInput();
 
-namespace NordicSettings { void Flush(); void Refresh(); bool CaptureKey(unsigned device, unsigned code); }
+namespace NordicSettings { void Flush(); void Refresh(); void CommitCapture(); }
 
 #include <shlobj.h>
 #include <math.h>
@@ -5782,6 +5782,7 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 	bool MatchKey(UInt32 device, int code, int cfgCode)
 	{
 		if(cfgCode <= 0) return false;
+		if(cfgCode >= 512) return device == 2 && code + 512 == cfgCode;		// comando: 512 + o botao do jogo (bits do XInput; LT 9, RT 10)
 		if(cfgCode >= 256) return device == kDeviceType_Mouse && (code + 256 == cfgCode || code == cfgCode);
 		return device == kDeviceType_Keyboard && code == cfgCode;
 	}
@@ -6975,6 +6976,10 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 	public:
 		virtual EventResult ReceiveEvent(InputEvent ** events, InputEventDispatcher * dispatcher)
 		{
+			// Captura de tecla do KHA-OS: grava o resultado e, enquanto espera, o jogo nao ve o input.
+			NordicSettings::CommitCapture();
+			if(KhaosHost::CaptureBlocksGame()) return kEvent_Abort;
+
 			InputStringHolder * strings = Engine::UserEvents();
 			if(!events || !*events || !strings) return kEvent_Continue;
 			MaybeReloadConfig();
@@ -7047,10 +7052,6 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 				const float value = *(float *)&button->flags;
 				const bool held = (value != 0.0f);
 				const bool pressedNow = held && (button->timer == 0.0f);
-				if(pressedNow && !MenuBlocksInput() &&
-				   NordicSettings::CaptureKey((unsigned)e->deviceType, (unsigned)button->keyMask))
-					continue;
-
 				const BSFixedString * control = button->GetControlID();
 
 				// Diagnostico: regista cada toque de tecla (para descobrir codigos de tecla).
@@ -7087,14 +7088,14 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 					}
 				}
 
-				if(e->deviceType == kDeviceType_Keyboard)
+				// Teclas do mod (teclado, rato ou comando: o valor do .ini diz qual)
 				{
-					const int code = (int)button->keyMask;
-					if(InList(g_shiftKeys, g_numShiftKeys, code)) g_shiftHeld = held ? 1 : 0;
-					if(g_cfg.lockFreeLookKey && (code == g_cfg.lockFreeLookKey || ((g_cfg.lockFreeLookKey == 42 || g_cfg.lockFreeLookKey == 54) && (code == 42 || code == 54))))
+					const UInt32 dev = (UInt32)e->deviceType;
+					const int bcode = (int)button->keyMask;
+					if(g_cfg.lockFreeLookKey && (MatchKey(dev, bcode, g_cfg.lockFreeLookKey) || (dev == kDeviceType_Keyboard && (g_cfg.lockFreeLookKey == 42 || g_cfg.lockFreeLookKey == 54) && (bcode == 42 || bcode == 54))))
 					{ g_freeLookHeld = held ? 1 : 0; if(held) g_freeLookTick = GetTickCount(); }
-					if(pressedNow && g_shiftHeld && g_cfg.mvLearnKey && code == g_cfg.mvLearnKey && !MenuBlocksInput()) MvArm();
-					if(pressedNow && g_shOn && g_cfg.bowSwapKey && code == g_cfg.bowSwapKey)
+					if(pressedNow && g_shiftHeld && MatchKey(dev, bcode, g_cfg.mvLearnKey) && !MenuBlocksInput()) MvArm();
+					if(pressedNow && g_shOn && MatchKey(dev, bcode, g_cfg.bowSwapKey))
 					{
 						g_cfg.bowRight = g_cfg.bowRight ? 0 : 1;
 						WritePrivateProfileStringA("DragonbornUnleashed", "BowShoulderRight", g_cfg.bowRight ? "1" : "0", g_iniPath);
@@ -7102,9 +7103,15 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 					}
 					if(pressedNow && (g_active || g_lockOwn) && !MenuBlocksInput())
 					{
-						if(g_cfg.aimUpKey && code == g_cfg.aimUpKey) AimAdjust(3.0f);
-						else if(g_cfg.aimDownKey && code == g_cfg.aimDownKey) AimAdjust(-3.0f);
+						if(MatchKey(dev, bcode, g_cfg.aimUpKey)) AimAdjust(3.0f);
+						else if(MatchKey(dev, bcode, g_cfg.aimDownKey)) AimAdjust(-3.0f);
 					}
+				}
+
+				if(e->deviceType == kDeviceType_Keyboard)
+				{
+					const int code = (int)button->keyMask;
+					if(InList(g_shiftKeys, g_numShiftKeys, code)) g_shiftHeld = held ? 1 : 0;
 
 					// Tecla de reserva do lock-on (so quando nao ha LockOn.dll): cada toque liga/desliga.
 					if(g_cfg.lockOnKey && !g_sloIsLockOn && pressedNow && code == g_cfg.lockOnKey)
@@ -7141,7 +7148,7 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 				// v0.26.1: BeamWalkLeap liga logo ao premir o salto em cima da viga / na zona de borda (antes de o jogo mudar de estado)
 				if(held && *control == strings->jump) InterlockedExchange(&g_envKick, 1);
 				if(held && *control == strings->jump) { g_guardRel = GetTickCount() + 1500; g_runSupp = 0; }		// v0.26.4: saltar solta o EdgeGuard
-				if(held && *control == strings->jump)
+				if(pressedNow && *control == strings->jump)
 				{
 					static int s_jk = 0;
 					if(s_jk < 30) { ++s_jk; _MESSAGE("input: jump key seen (beam %d zone %d leapOn %d)", (int)g_envOnBeam, (int)g_envEdgeZone, (int)g_leapOn); }

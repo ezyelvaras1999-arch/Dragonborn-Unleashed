@@ -19,3 +19,7 @@ Versão: 0.3.0-dev. Licença: GPL-3.0 (ver `LICENSE`).
 - O corpo é seguro no alvo no fim do update da câmara de 3.ª pessoa (um só escritor por frame). A thread de lock ainda escreve em paralelo até à próxima entrega.
 - O cavalo usa a câmara do jogo nesta fase.
 - Assets externos mantêm os nomes originais: `SoftTargetDot` (widget) e `SoftTarget\LockOnReticle.swf`.
+
+## Capturar teclas no menu
+
+No KHA-OS, carrega numa ação de tecla (por exemplo "Tecla do lock") e prime a tecla, o botão do rato ou o botão do comando. Esc cancela, Tab é ignorado e Retrocesso limpa. Enquanto espera, o jogo ignora o input e aparece um aviso com o tema do KHA-OS; a etiqueta da ação mostra a tecla atual. No `.ini` o teclado é o código DIK, o rato é 256 mais o botão e o comando é 512 mais o botão do jogo (ver comentários do `.ini`).

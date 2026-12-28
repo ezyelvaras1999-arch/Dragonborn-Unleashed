@@ -12,7 +12,12 @@ namespace NordicSettings
         KhaosHost::MenuItem item;
         volatile LONG bits;
         volatile LONG dirty;
-        explicit Entry(const KhaosHost::MenuItem& source) : item(source), bits(0), dirty(0) {}
+        int itemIndex;                 // posicao em KhaosHost::Items()
+        KhaosUI::Setting* setting;     // linha desta opcao na pagina (so as teclas mudam de etiqueta)
+        char label[2][120];            // etiqueta dupla: o KHA-OS le uma enquanto escrevemos a outra
+        volatile LONG labelSel;
+        explicit Entry(const KhaosHost::MenuItem& source) : item(source), bits(0), dirty(0),
+            itemIndex(-1), setting(nullptr), labelSel(0) { label[0][0] = 0; label[1][0] = 0; }
     };
     // Entries are allocated once so the atomics and SDK pointers never move.
     struct PageState
@@ -22,8 +27,6 @@ namespace NordicSettings
         KhaosUI::Group groups[4][5] = {};
         KhaosUI::Tab tabs[4] = {};
         KhaosUI::Page page = {};
-        volatile LONG pendingBind = 0;
-        volatile LONG bindStarted = 0;
     };
     inline const char* GroupTitle(unsigned tab, unsigned group)
     {
@@ -61,17 +64,22 @@ namespace NordicSettings
     inline float __cdecl Read(unsigned id);
     inline void __cdecl Write(unsigned id, float value);
     inline void Refresh();
+    inline void CommitCapture();
+    inline void BuildBindLabel(struct Entry* entry);
     inline PageState& State()
     {
         static PageState state;
         static const bool initialized = [&]()
         {
             const auto& items = KhaosHost::Items();
+            int itemIndex = -1;
             for(const auto& item : items)
             {
+                ++itemIndex;
                 if(item.tab < 0 || item.tab >= 4 || item.group < 0 || item.group >= 5) continue;
                 const unsigned id = static_cast<unsigned>(state.entries.size());
                 Entry* entry = new Entry(item);
+                entry->itemIndex = itemIndex;
                 entry->bits = Bits(item.defV);
                 state.entries.push_back(entry);
                 const unsigned group = static_cast<unsigned>(item.group);
@@ -90,6 +98,14 @@ namespace NordicSettings
                     setting.maximum = item.maxV;
                 }
                 state.settings[item.tab][group].push_back(setting);
+            }
+            {   // as listas ja nao crescem: guarda o ponteiro de cada linha
+                unsigned offsets[4][5] = {};
+                for(Entry* entry : state.entries)
+                {
+                    const auto& it = entry->item;
+                    entry->setting = &state.settings[it.tab][it.group][offsets[it.tab][it.group]++];
+                }
             }
             for(unsigned tab = 0; tab < 4; ++tab)
             {
@@ -126,8 +142,7 @@ namespace NordicSettings
         const auto& item = entry->item;
         if(item.kind == KhaosHost::kBind)
         {
-            InterlockedExchange(&State().bindStarted, static_cast<LONG>(GetTickCount()));
-            InterlockedExchange(&State().pendingBind, static_cast<LONG>(id + 1));
+            if(KhaosHost::ArmCapture(entry->itemIndex)) BuildBindLabel(entry);
             return;
         }
         if(item.kind == KhaosHost::kToggle) value = value != 0 ? 1.0f : 0.0f;
@@ -139,31 +154,40 @@ namespace NordicSettings
         InterlockedExchange(&entry->bits, Bits(value));
         InterlockedExchange(&entry->dirty, 1);
     }
-    // The hosted settings API exposes actions rather than a key-binding widget.
-    // Capture the next game input after the user closes the host menu.
-    inline bool CaptureKey(unsigned device, unsigned code)
+    // A pagina do KHA-OS so tem acoes, por isso a captura e a da KhaosHost.h (uma so rotina):
+    // a tecla/botao e lida por uma thread propria, e quem grava no .ini e este lado (thread do jogo).
+    inline void SetEntryLabel(Entry* entry, const char* text)
     {
-        PageState& state = State();
-        const LONG pending = InterlockedCompareExchange(&state.pendingBind, 0, 0);
-        if(!pending) return false;
-        const DWORD age = GetTickCount() - static_cast<DWORD>(InterlockedCompareExchange(&state.bindStarted, 0, 0));
-        if(age > 10000) { InterlockedExchange(&state.pendingBind, 0); return false; }
-        if(age < 400 || (device != kDeviceType_Keyboard && device != kDeviceType_Mouse)) return false;
-        const unsigned id = static_cast<unsigned>(pending - 1);
-        if(id >= state.entries.size()) { InterlockedExchange(&state.pendingBind, 0); return false; }
-        const auto& item = state.entries[id]->item;
-        if(device == kDeviceType_Mouse && (code > 4 ||
-           (strcmp(item.key, "LockKey") && strcmp(item.key, "LockSwitchKey")))) return false;
-        if(device == kDeviceType_Keyboard && code > 255) return false;
-        InterlockedExchange(&state.pendingBind, 0);
-        if(device == kDeviceType_Keyboard && code == 1) return true; // Escape cancels.
-        const int value = device == kDeviceType_Mouse ? 256 + static_cast<int>(code) :
-                          (code == 14 ? 0 : static_cast<int>(code));
-        KhaosHost::WriteIniI(item.sec, item.key, value);
-        LoadConfig();
-        Refresh();
-        _MESSAGE("KHA-OS: binding saved: %s = %d", item.key, value);
-        return true;
+        if(!entry || !entry->setting) return;
+        const LONG next = 1 - InterlockedCompareExchange(&entry->labelSel, 0, 0);
+        strncpy_s(entry->label[next], sizeof(entry->label[next]), text, _TRUNCATE);
+        InterlockedExchange(&entry->labelSel, next);
+        entry->setting->label = entry->label[next];
+    }
+    // "Tecla do lock: [F]"; enquanto a captura espera, mostra o pedido de input.
+    inline void BuildBindLabel(Entry* entry)
+    {
+        const auto& item = entry->item;
+        char value[72];
+        if(KhaosHost::CaptureItemIndex() == entry->itemIndex)
+            sprintf_s(value, sizeof(value), "%s", KhaosHost::Tr("press a key or button... (Esc cancels)", "prima uma tecla ou botao... (Esc cancela)", "pulse una tecla o boton... (Esc cancela)"));
+        else
+            KhaosHost::FormatBind(KhaosHost::ReadIniI(item.sec, item.key, static_cast<int>(item.defV)), value, sizeof(value));
+        char text[120];
+        sprintf_s(text, sizeof(text), "%s: [%s]", item.label, value);
+        SetEntryLabel(entry, text);
+    }
+    inline void RefreshBindLabels()
+    {
+        for(Entry* entry : State().entries)
+            if(entry->item.kind == KhaosHost::kBind) BuildBindLabel(entry);
+    }
+    // Chamado no inicio de cada evento de input do jogo. Barato quando nao ha captura.
+    inline void CommitCapture()
+    {
+        const int result = KhaosHost::CaptureCommit();
+        if(result == 1) { LoadConfig(); Refresh(); }
+        else if(result == 2) RefreshBindLabels();
     }
     inline void Refresh()
     {
@@ -179,7 +203,8 @@ namespace NordicSettings
                 entry->item = items[i];
                 const auto& item = entry->item;
                 auto& setting = state.settings[item.tab][item.group][offsets[item.tab][item.group]++];
-                setting.label = item.label;
+                if(item.kind == KhaosHost::kBind) BuildBindLabel(entry);
+                else setting.label = item.label;
                 if(setting.kind == KhaosUI::Choice) setting.choices = item.choices;
             }
             for(unsigned tab = 0; tab < 4; ++tab)
@@ -202,6 +227,7 @@ namespace NordicSettings
     inline void Flush()
     {
         if(!g_iniPath[0]) return;
+        CommitCapture();
         static DWORD last = 0;
         const DWORD now = GetTickCount();
         if(now - last < 350) return;
