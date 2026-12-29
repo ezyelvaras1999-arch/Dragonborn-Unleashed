@@ -264,166 +264,6 @@ static inline void Rotate2D(float& x, float& y, float ang)
     y = ny;
 }
 
-// ---------------------------- External Lock On bridge ----------------------------
-// Move does NOT own lock-on anymore.
-// The external Lock On DLL keeps its own target/aim logic and exports state.
-// Move only asks: "is Lock On active?" If yes, LM/camera ownership backs off.
-typedef bool(__cdecl* FnExternalLockOnIsActive)();
-typedef UInt32(__cdecl* FnExternalLockOnGetTargetHandle)();
-typedef bool(__cdecl* FnExternalLockOnToggleFromPOV)();
-
-static HMODULE gExternalLockOnModule = nullptr;
-static FnExternalLockOnIsActive gExternalLockOn_IsActive = nullptr;
-static FnExternalLockOnGetTargetHandle gExternalLockOn_GetTargetHandle = nullptr;
-static FnExternalLockOnToggleFromPOV gExternalLockOn_ToggleFromPOV = nullptr;
-static bool gExternalLockOnDetectedLogged = false;
-static bool gExternalLockOnMissingLogged = false;
-static DWORD gExternalLockOnNextProbeMs = 0;
-
-// Explicit SLO/Lock-On compatibility gate.
-// When external Lock On is active, Move must not own LM yaw/movement.
-// This lets the external lock-on own target/facing.
-static bool     gExternalLockOnCompatEnabled = true;
-static bool     gExternalLockOnDisableLMWhenActive = true;
-static bool     gExternalLockOnVerbose = false;
-static uint32_t gExternalLockOnReleaseBlockMs = 120;
-static uint32_t gExternalLockOnReleaseBlockUntilMs = 0;
-static bool     gExternalLockOnHadSample = false;
-static bool     gExternalLockOnLastActive = false;
-static bool     gExternalLockOnPushedActive = false;
-static UInt32   gExternalLockOnPushedTargetHandle = 0;
-static DWORD    gExternalLockOnPushUntilMs = 0;
-
-
-static inline bool IsExternalLockOnPushedActive()
-{
-    return gExternalLockOnPushedActive && GetTickCount() < gExternalLockOnPushUntilMs;
-}
-
-
-static bool TryBindExternalLockOn(bool forceLog)
-{
-    if (gExternalLockOn_IsActive)
-        return true;
-
-    const DWORD now = GetTickCount();
-    if (!forceLog && now < gExternalLockOnNextProbeMs)
-        return false;
-
-    gExternalLockOnNextProbeMs = now + 2000;
-
-    HMODULE mod = GetModuleHandleA("LockOn.dll");
-    if (!mod)
-        mod = GetModuleHandleA("SimpleLockOn.dll"); // legacy fallback only
-
-    if (!mod)
-    {
-        if (forceLog || !gExternalLockOnMissingLogged)
-        {
-            Log("LOCKON BRIDGE: external Lock On not detected yet (expected LockOn.dll)");
-            gExternalLockOnMissingLogged = true;
-        }
-        return false;
-    }
-
-    gExternalLockOnModule = mod;
-
-    gExternalLockOn_IsActive =
-        (FnExternalLockOnIsActive)GetProcAddress(mod, "DU_IsLockOnActive");
-    if (!gExternalLockOn_IsActive)
-        gExternalLockOn_IsActive =
-            (FnExternalLockOnIsActive)GetProcAddress(mod, "LockOn_IsActive");
-    if (!gExternalLockOn_IsActive)
-        gExternalLockOn_IsActive =
-            (FnExternalLockOnIsActive)GetProcAddress(mod, "DU_IsSimpleLockOnActive");
-    if (!gExternalLockOn_IsActive)
-        gExternalLockOn_IsActive =
-            (FnExternalLockOnIsActive)GetProcAddress(mod, "SLO_IsLockOnActive");
-
-    gExternalLockOn_GetTargetHandle =
-        (FnExternalLockOnGetTargetHandle)GetProcAddress(mod, "DU_GetLockOnTargetHandle");
-    if (!gExternalLockOn_GetTargetHandle)
-        gExternalLockOn_GetTargetHandle =
-            (FnExternalLockOnGetTargetHandle)GetProcAddress(mod, "LockOn_GetTargetRefHandle");
-    if (!gExternalLockOn_GetTargetHandle)
-        gExternalLockOn_GetTargetHandle =
-            (FnExternalLockOnGetTargetHandle)GetProcAddress(mod, "DU_GetSimpleLockOnTargetHandle");
-    if (!gExternalLockOn_GetTargetHandle)
-        gExternalLockOn_GetTargetHandle =
-            (FnExternalLockOnGetTargetHandle)GetProcAddress(mod, "SLO_GetTargetRefHandle");
-
-    gExternalLockOn_ToggleFromPOV =
-        (FnExternalLockOnToggleFromPOV)GetProcAddress(mod, "LockOn_ToggleFromPOV");
-
-    if (!gExternalLockOn_IsActive)
-    {
-        if (forceLog || !gExternalLockOnDetectedLogged)
-        {
-            Log("LOCKON BRIDGE: DLL found, but active-state export is missing");
-            gExternalLockOnDetectedLogged = true;
-        }
-        return false;
-    }
-
-    if (forceLog || !gExternalLockOnDetectedLogged)
-    {
-        Log("LOCKON BRIDGE: external Lock On detected module=%p IsActive=%p GetTarget=%p TogglePOV=%p",
-            mod, gExternalLockOn_IsActive, gExternalLockOn_GetTargetHandle, gExternalLockOn_ToggleFromPOV);
-        gExternalLockOnDetectedLogged = true;
-    }
-
-    return true;
-}
-
-static inline bool IsExternalLockOnActive()
-{
-    if (IsExternalLockOnPushedActive())
-        return true;
-
-    if (!TryBindExternalLockOn(false))
-        return false;
-
-    return gExternalLockOn_IsActive ? gExternalLockOn_IsActive() : false;
-}
-
-static inline UInt32 GetExternalLockOnTargetHandle()
-{
-    if (IsExternalLockOnPushedActive())
-        return gExternalLockOnPushedTargetHandle;
-
-    if (!TryBindExternalLockOn(false))
-        return 0;
-
-    return gExternalLockOn_GetTargetHandle ? gExternalLockOn_GetTargetHandle() : 0;
-}
-
-
-typedef void  (__cdecl* FnSLOVoid)();
-typedef UInt32(__cdecl* FnSLOGetUInt)();
-typedef void  (__cdecl* FnSLOSetUInt)(UInt32);
-typedef bool  (__cdecl* FnSLOGetBool)();
-typedef void  (__cdecl* FnSLOSetBool)(bool);
-
-
-// Runtime key-capture for the Lock On panel.
-// SLO keycode scheme: keyboard 0-255, mouse 256-265, gamepad 266-281.
-enum SLOKeyCaptureTarget
-{
-    kSLOCapture_None = 0,
-    kSLOCapture_LockOn,
-    kSLOCapture_SwitchTarget
-};
-
-
-// Runtime key-capture for Move' TK Dodge assist key.
-// This does not edit TK Dodge's own MCM/ESP setting; it only tells Move
-// which button should open the temporary yaw/AxisX-Y assist window.
-enum TKDodgeKeyCaptureTarget
-{
-    kTKCapture_None = 0,
-    kTKCapture_KeyboardOrMouse,
-    kTKCapture_Gamepad
-};
 
 
 // ---------------------------- INI ----------------------------
@@ -506,52 +346,6 @@ static bool     gYawCompensateFreeRot = true;
 // Third-person mode toggles / hotkeys
 static bool     gEnableSheathed = true;
 static bool     gEnableUnsheathed = true;
-
-
-static inline bool PollExternalLockOnCompatState(const char* reason)
-{
-    if (!gExternalLockOnCompatEnabled)
-        return false;
-
-    const bool active = IsExternalLockOnActive();
-    const UInt32 now = GetTickCount();
-
-    if (!gExternalLockOnHadSample || active != gExternalLockOnLastActive)
-    {
-        if (gExternalLockOnVerbose || gVerbose)
-        {
-            Log("LOCKON COMPAT: state=%d reason=%s target=0x%08X",
-                active ? 1 : 0, reason ? reason : "?", GetExternalLockOnTargetHandle());
-        }
-
-        if (!active && gExternalLockOnHadSample && gExternalLockOnLastActive && gExternalLockOnReleaseBlockMs > 0)
-        {
-            gExternalLockOnReleaseBlockUntilMs = now + gExternalLockOnReleaseBlockMs;
-            if (gExternalLockOnVerbose || gVerbose)
-                Log("LOCKON COMPAT: release block until=%u ms=%u", gExternalLockOnReleaseBlockUntilMs, gExternalLockOnReleaseBlockMs);
-        }
-
-        gExternalLockOnHadSample = true;
-        gExternalLockOnLastActive = active;
-    }
-
-
-    return active;
-}
-
-static inline bool ShouldExternalLockOnDisableLM(const char* reason)
-{
-    if (!gExternalLockOnCompatEnabled || !gExternalLockOnDisableLMWhenActive)
-        return false;
-
-    if (PollExternalLockOnCompatState(reason))
-        return true;
-
-    if (gExternalLockOnReleaseBlockMs > 0 && GetTickCount() < gExternalLockOnReleaseBlockUntilMs)
-        return true;
-
-    return false;
-}
 
 
 // ActorState / weapon / aim helpers (LE)
@@ -644,7 +438,6 @@ static void LoadIni()
     if (!gLoggingEnabled)
     {
         gVerbose = false;
-        gExternalLockOnVerbose = false;
         gCameraCompatVerbose = false;
     }
 
@@ -693,14 +486,6 @@ static void LoadIni()
     gTPS_FreeRotEnabled_Off = (uint32_t)MvIniInt("ThirdPerson", "FreeRotEnabledOff", (int)gTPS_FreeRotEnabled_Off, kIniPath);
 
 
-    // Internal Move lock-on is retired permanently.
-    // Do not read [LockOn] from Move.ini. The external Lock On DLL owns this domain.
-
-    gExternalLockOnCompatEnabled = ReadIniBoolCompat("ExternalLockOnCompat", "Enabled", "", gExternalLockOnCompatEnabled);
-    gExternalLockOnDisableLMWhenActive = ReadIniBoolCompat("ExternalLockOnCompat", "DisableLMWhenActive", "", gExternalLockOnDisableLMWhenActive);
-    gExternalLockOnReleaseBlockMs = ReadIniUIntCompat("ExternalLockOnCompat", "ReleaseBlockMs", "", gExternalLockOnReleaseBlockMs);
-    gExternalLockOnVerbose = ReadIniBoolCompat("ExternalLockOnCompat", "Verbose", "", gExternalLockOnVerbose);
-
     gMoveVecX = (uint32_t)MvIniInt("Movement", "MoveVecX", (int)gMoveVecX, kIniPath);
     gMoveVecY = (uint32_t)MvIniInt("Movement", "MoveVecY", (int)gMoveVecY, kIniPath);
 
@@ -708,7 +493,6 @@ static void LoadIni()
     if (!gLoggingEnabled)
     {
         gVerbose = false;
-        gExternalLockOnVerbose = false;
         gCameraCompatVerbose = false;
     }
     // Native runtime replaces TKPlugin direction/axis patching completely. Old INIs may
@@ -738,10 +522,6 @@ static void LoadIni()
         gMagicAimVanillaMode ? 1 : 0, gMagicAimFollowMode,
         gArcheryAimReleaseMs, gMagicAimReleaseMs, gWeaponTransitionReleaseMs);
     Log("INI: Horse DisableOnHorseArcheryAim=%d", gDisableOnHorseArcheryAim ? 1 : 0);
-    Log("INI: ExternalLockOnCompat Enable=%d DisableLM=%d ReleaseBlockMs=%u Verbose=%d",
-        gExternalLockOnCompatEnabled ? 1 : 0, gExternalLockOnDisableLMWhenActive ? 1 : 0,
-        gExternalLockOnReleaseBlockMs, gExternalLockOnVerbose ? 1 : 0);
-    Log("INI: internal Move LockOn is HARD OFF. External Lock On bridge will be probed at runtime.");
 }
 
 // ---------------------------- Camera state gate ----------------------------
@@ -1242,7 +1022,6 @@ static inline bool WantLegendaryMovementForThirdPersonStateSampled(
 {
     if (!state) return false;
     if (!gLMEnabled || gForceDisableLM || !gDecoupleCam) return false;
-    if (ShouldExternalLockOnDisableLM("TPSState")) return false;
     if (ShouldYieldCameraCompatibility("TPSState")) return false;
 
     const bool transitionDisableBuffered = ShouldDisableForWeaponTransitionSampled(phase);
@@ -1456,25 +1235,6 @@ static inline bool POVEvent_IsTogglePOV(ButtonEvent* e)
 }
 
 
-static inline void OnPOVShortTapLockOnTrigger()
-{
-    // Move owns Skyrim's TogglePOV short-tap/hold discrimination. The external
-    // LockOn DLL owns the actual target state. Bridge the short tap into LockOn's
-    // canonical toggle so on-foot and HorseCamera use exactly the same gateway.
-    if (!TryBindExternalLockOn(false) || !gExternalLockOn_ToggleFromPOV)
-    {
-        if (gVerbose)
-            Log("LOCKON BRIDGE: TogglePOV short tap has no external toggle export");
-        return;
-    }
-
-    const bool activeAfterToggle = gExternalLockOn_ToggleFromPOV();
-    if (gVerbose)
-        Log("LOCKON BRIDGE: TogglePOV short tap -> external LockOn active=%d target=0x%08X horse=%d",
-            activeAfterToggle ? 1 : 0, GetExternalLockOnTargetHandle(), IsHorseCameraNow() ? 1 : 0);
-}
-
-
 static void __fastcall Hook_TogglePOV_ProcessButton(void* self, void*, ButtonEvent* e, void* data)
 {
     HookPOVStateProcessButtons();
@@ -1508,8 +1268,7 @@ static void __fastcall Hook_TogglePOV_ProcessButton(void* self, void*, ButtonEve
             if (gPOVShortWindowOpen)
             {
                 if (gVerbose)
-                    Log("POV REAL short UP: held=%.3f => lock-on trigger", held);
-                OnPOVShortTapLockOnTrigger();
+                    Log("POV REAL short UP: held=%.3f", held);
             }
 
             gPOVShortWindowOpen = false;
@@ -2444,10 +2203,6 @@ static bool ShouldDisableLegendaryMovementMovement(void* data, CameraStateSnapsh
     if (gPOVRecovering)
         return true;
 
-    // While external Lock On is active, Move releases LM movement/yaw ownership.
-    if (ShouldExternalLockOnDisableLM("MoveGate"))
-        return true;
-
     AimStateSnapshot aim;
     SampleAimStateHot(aim);
     const bool archeryDisableBuffered =
@@ -2644,10 +2399,9 @@ static void __fastcall TPS_ManagerBody(void* tps, void*, bool weaponSheathed)
     const LMWeaponPhase weaponPhase = LMWeaponPhaseFromState(tpsAim.weaponState);
     const bool transitionDisableBuffered = ShouldDisableForWeaponTransitionSampled(weaponPhase);
     const bool stateEnabled = IsThirdPersonModeEnabledForPhase(weaponPhase);
-    const bool externalLockOnActive = ShouldExternalLockOnDisableLM("TPSManager");
     const bool cameraCompatYield = ShouldYieldCameraCompatibility("TPSManager");
     const bool wantLM = gLMEnabled && DU_MoveAllowed() && !gForceDisableLM && gDecoupleCam && stateEnabled &&
-        !aimDisableBuffered && !transitionDisableBuffered && !externalLockOnActive && !cameraCompatYield;
+        !aimDisableBuffered && !transitionDisableBuffered && !cameraCompatYield;
     const bool wasLM = gManagerLMWasActive;
 
     if (wasLM && vanillaAimEntered)

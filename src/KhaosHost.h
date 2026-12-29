@@ -291,6 +291,15 @@ namespace KhaosHost
 		return l == 1 ? cPt : (l == 2 ? cEs : cEn);
 	}
 
+	inline const char * const * ChoicesMotor()
+	{
+		static const char * cEn[] = { "Hook", "Old thread" };
+		static const char * cPt[] = { "Hook", "Thread antiga" };
+		static const char * cEs[] = { "Hook", "Thread antiguo" };
+		const int l = Lang();
+		return l == 1 ? cPt : (l == 2 ? cEs : cEn);
+	}
+
 	inline const char * const * ChoicesPerf()
 	{
 		static const char * cEn[] = { "Light", "Normal", "Powerful" };
@@ -361,6 +370,7 @@ inline const std::vector<MenuItem> & Items()
     add({ 0, kToggle, Tr("Mod enabled", "Mod ativo", "Mod activo"), "DragonbornUnleashed", "Enabled", 0, 1, 1, 1, nullptr, nullptr, 0, kActNone }, 0);
     add({ 0, kChoice, Tr("Language", "Idioma", "Idioma"), "DragonbornUnleashed", "Language", 0, 2, 1, 0, nullptr, ChoicesLanguage(), 3, kActNone }, 0);
     add({ 0, kChoice, Tr("Profile", "Perfil", "Perfil"), "DragonbornUnleashed", "FreeCamEnabled", 0, 1, 1, 1, nullptr, profiles, 2, kActNone }, 0);
+    add({ 0, kChoice, Tr("Lock and camera engine", "Motor do lock e da camara", "Motor del lock y la camara"), "DragonbornUnleashed", "CameraMotor", 0, 1, 1, 0, nullptr, ChoicesMotor(), 2, kActNone }, 0);
     add({ 0, kToggle, Tr("AutoAim (FreeCam)", "AutoAim (FreeCam)", "AutoAim (FreeCam)"), "DragonbornUnleashed", "AutoAimEnabled", 0, 1, 1, 1, nullptr, nullptr, 0, kActNone }, 0);
     add({ 0, kBind, Tr("Lock key", "Tecla do lock", "Tecla del lock"), "DragonbornUnleashed", "LockKey", 0, 33280, 1, 33, nullptr, nullptr, 0, kActNone }, 1);
     add({ 0, kBind, Tr("Switch target key", "Tecla de trocar alvo", "Tecla de cambiar objetivo"), "DragonbornUnleashed", "LockSwitchKey", 0, 33280, 1, 258, nullptr, nullptr, 0, kActNone }, 1);

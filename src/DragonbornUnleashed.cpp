@@ -6,7 +6,7 @@
 // sozinho quando e guardado e pode ser mudado pelo menu (MCM do SkyUI), por funcoes nativas.
 //
 // ESTADO: versao 0.5.0 (experimental). Novidades: funcoes para o menu, camera pelo deslocamento
-// (CameraMode=3), TDMYield, detecao real do lock-on (LockOn.dll), botoes extras (ExtraTapKeys /
+// (CameraMode=3), TDMYield, botoes extras (ExtraTapKeys /
 // ExtraHoldKeys) e idioma do menu (Language).
 // Licenca GPL-3.0. A base de compilacao e os enderecos vem do FreeClimb LE (GPL-3.0).
 
@@ -89,8 +89,6 @@ namespace
 		float	returnSpeedDeg;	// velocidade do regresso, graus por segundo
 		float	returnSmoothing;// suavizacao do regresso (menor = mais lento)
 		int		attackPulseMs;	// perfil TDM: ao atacar a andar, vira para o alvo durante este tempo
-		int		lockOnKey;		// codigo da tecla do lock-on (reserva se a LockOn.dll nao existir)
-		int		lockOnMode;		// com lock-on ativo: 0 = pausa o AutoAim; 1 = so corpo, sem mexer na camera; 2 = pausa e troca o lock-on para o inimigo mais proximo
 		int		verticalMode;	// mira vertical: 0 = off, 1 = so o corpo (bracos); a camera nunca e tocada
 		float	aimHeight;		// altura do ponto de mira no alvo, acima dos pes
 		float	playerAimHeight;// altura de onde o jogador "mira", acima dos pes
@@ -102,7 +100,6 @@ namespace
 		int		ktMode;			// v0.27.0: 0 desligado, 1 ligado, 2 so em combate com lock/AutoAim (mascara Keytrace)
 		int		hookCond;		// v0.31.4 (diagnostico): 1 = desvio na tabela de condicoes (HasMagicEffect)
 		int		dotPrewarmOn;	// v0.31.4 (diagnostico): 1 = carregar o ponto (.swf) escondido ao carregar o save
-		int		extLink;		// diagnostico: 1 = falar com o LockOn.dll
 		int		diagThreadsOff;	// v0.31.5 (diagnostico): mascara de threads que NAO sao criadas (1 turn, 2 move, 4 hold, 8 dmk, 16 env, 32 jump, 64 timeBeginPeriod)
 		int		edgeReleaseMs;	// v0.32.0: ms a empurrar contra a queda ate o EdgeGuard largar (e fica largo enquanto continuas a empurrar)
 		int		railMaxDeg;		// v0.32.0: inclinacao maxima (graus) do rumo do trilho da viga para o centro
@@ -110,7 +107,6 @@ namespace
 		int		wallLeanMs;		// v0.32.0: o Wall Lean so e publicado depois de estares parado junto a parede este tempo (ms)
 		int		diagSink;		// v0.31.5 (diagnostico): 1 = regista o receptor de input; 0 = nao regista
 		int		freeCamEnabled; // 0 = vanilla movement, 1 = FreeCam
-		int		lockOnSwitchKey;// tecla para trocar de alvo no lock-on (0 = a que a LockOn.dll indica)
 		int		allowReanimated;// 1 = aceita inimigos reanimados / sem estado de vida normal
 		// ---- lock-on proprio
 		int		lockEnabled;	// 1 = lock-on proprio ligado
@@ -219,6 +215,7 @@ namespace
 		int		envThin;			// v0.26.1: 1 = leque extra de raios (+-10/20 graus) para paredes finas, pilares e troncos
 		int		frameLog;			// v0.25.0: 1 = regista o tempo de frame no log (para comparar com os sensores ligados/desligados)
 		int		lockLatencyComp;	// v0.25.1: 1 = a mira do lock adianta-se pela velocidade do alvo x ~1,5 frames (compensa o atraso de leitura da camera)
+		int		cameraMotor;		// 0 = Hook (o fim do update da camara aplica as escritas do lock e da camara); 1 = thread antiga (escreve de imediato)
 		int		singleWriter;		// v0.25.0: 1 = as escritas da camera do lock fazem-se uma vez por frame, na thread do jogo
 		// ---- v0.19.0
 		int		envProbe;			// 1 = sensores do ambiente (chao, inclinacao, obstaculos a frente, saliencia): log + globais do DragonbornUnleashedEnv.esp
@@ -294,8 +291,6 @@ namespace
 		{ "ReturnSpeedDegPerSec",	'f', &g_cfg.returnSpeedDeg,		360.0f },
 		{ "ReturnSmoothing",		'f', &g_cfg.returnSmoothing,	3.0f },
 		{ "AttackPulseMs",			'i', &g_cfg.attackPulseMs,		350.0f },
-		{ "LockOnKey",				'i', &g_cfg.lockOnKey,			0.0f },
-		{ "LockOnMode",				'i', &g_cfg.lockOnMode,			0.0f },
 		{ "VerticalMode",			'i', &g_cfg.verticalMode,		1.0f },
 		{ "AimHeight",				'f', &g_cfg.aimHeight,			100.0f },
 		{ "PlayerAimHeight",		'f', &g_cfg.playerAimHeight,	110.0f },
@@ -304,7 +299,6 @@ namespace
 		{ "Language",				'i', &g_cfg.language,			0.0f },
 		{ "AutoAimEnabled",		'i', &g_cfg.softTarget,		1.0f },
 		{ "FreeCamEnabled",			'i', &g_cfg.freeCamEnabled,		1.0f },
-		{ "LockOnSwitchKey",		'i', &g_cfg.lockOnSwitchKey,	0.0f },
 		{ "AllowReanimated",		'i', &g_cfg.allowReanimated,	1.0f },
 		{ "LockEnabled",			'i', &g_cfg.lockEnabled,		1.0f },
 		{ "LockKey",				'i', &g_cfg.lockKey,			33.0f },
@@ -382,7 +376,6 @@ namespace
 		{ "KeytraceMode",			'i', &g_cfg.ktMode,			2.0f },
 		{ "HookConditionTable",		'i', &g_cfg.hookCond,			1.0f },
 		{ "DotPrewarm",				'i', &g_cfg.dotPrewarmOn,		1.0f },
-		{ "ExternalLink",			'i', &g_cfg.extLink,			1.0f },
 		{ "DiagThreadsOff",			'i', &g_cfg.diagThreadsOff,	0.0f },
 		{ "EdgeReleaseMs",			'i', &g_cfg.edgeReleaseMs,	400.0f },
 		{ "BeamRailMaxDegrees",		'i', &g_cfg.railMaxDeg,		14.0f },
@@ -411,6 +404,7 @@ namespace
 		{ "EnvThinFan",			'i', &g_cfg.envThin,			1.0f },
 		{ "FrameTimeLog",			'i', &g_cfg.frameLog,			1.0f },
 		{ "LockLatencyComp",		'i', &g_cfg.lockLatencyComp,	1.0f },
+		{ "CameraMotor",			'i', &g_cfg.cameraMotor,		0.0f },
 		{ "SingleRotationWriter",	'i', &g_cfg.singleWriter,		0.0f },
 		{ "EnvProbe",				'i', &g_cfg.envProbe,			1.0f },
 		{ "EnvJumpObstacle",		'i', &g_cfg.envJump,			1.0f },
@@ -581,6 +575,7 @@ namespace
 		g_numShiftKeys = ParseKeys("ShiftKeys", g_shiftKeys, kMaxKeys);
 		if(g_numShiftKeys == 0) { g_shiftKeys[0] = 42; g_shiftKeys[1] = 54; g_numShiftKeys = 2; }	// Shift esquerdo e direito
 		g_cfg.verticalMode &= 1;
+		if(g_cfg.cameraMotor < 0 || g_cfg.cameraMotor > 1) g_cfg.cameraMotor = 0;
 		if(g_cfg.lockRange < 300.0f)		g_cfg.lockRange = 300.0f;
 		if(g_cfg.lockAcquireDeg < 2.0f)		g_cfg.lockAcquireDeg = 2.0f;
 		if(g_cfg.lockAcquireDeg > 90.0f)	g_cfg.lockAcquireDeg = 90.0f;
@@ -764,11 +759,11 @@ namespace
 		}
 		s_cfgLoaded = true;
 
-		_MESSAGE("config (%s%s): enabled=%d logOnly=%d shape=%s range=%.0f cone=%.0f turn=%.0f smooth=%.1f update=%dms tap=%d hold=%d retarget=%dms holdMs=%d combat=%d lock=%d lockKey=%d lockMode=%d hostileList=%d return=%d vertical=%d switchMargin=%.0f tapKeys=%d holdKeys=%d lang=%d",
+		_MESSAGE("config (%s%s): enabled=%d logOnly=%d shape=%s range=%.0f cone=%.0f turn=%.0f smooth=%.1f update=%dms tap=%d hold=%d retarget=%dms holdMs=%d combat=%d lock=%d lockKey=%d cameraMotor=%d hostileList=%d return=%d vertical=%d switchMargin=%.0f tapKeys=%d holdKeys=%d lang=%d",
 				 found ? "ini: " : "NO ini found, defaults; looked for: ", g_iniPath[0] ? g_iniPath : PLUGIN_INI_NAME,
 				 g_cfg.enabled, g_cfg.logOnly, g_cfg.shape ? "circle" : "cone", g_cfg.range, g_cfg.coneDeg,
 				 g_cfg.turnSpeedDeg, g_cfg.smoothing, g_cfg.updateMs, g_cfg.tapAssist, g_cfg.holdMode,
-				 g_cfg.retargetMs, g_cfg.holdMs, g_cfg.requireCombat, g_cfg.lockEnabled, g_cfg.lockOnKey, g_cfg.lockOnMode,
+				 g_cfg.retargetMs, g_cfg.holdMs, g_cfg.requireCombat, g_cfg.lockEnabled, g_cfg.lockKey, g_cfg.cameraMotor,
 				 g_cfg.useHostileList, g_cfg.returnToHeading, g_cfg.verticalMode, g_cfg.switchMargin,
 				 g_numTapKeys, g_numHoldKeys, g_cfg.language);
 	}
@@ -792,28 +787,6 @@ namespace
 		}
 	}
 
-	// ------------------------------------------------------------------ DLL opcional (LockOn)
-	typedef bool (*FnVoidBool)(void);
-
-	FnVoidBool		g_sloIsLockOn	= NULL;		// LockOn.dll: SLO_IsLockOnActive
-	typedef UInt32 (*FnVoidU32)(void);
-	typedef int    (*FnVoidInt)(void);
-	FnVoidU32		g_sloGetTarget	= NULL;		// LockOn.dll: SLO_GetTargetRefHandle
-	FnVoidInt		g_sloSwitchKey	= NULL;		// LockOn.dll: SLO_GetSwitchTargetKeyCode
-	volatile LONG	g_assistOff		= 0;		// a ajuda do lock-on desliga-se sozinha se a tecla desligar o lock-on
-
-	void ResolveExternal()
-	{
-		if(!g_cfg.extLink) { _MESSAGE("external: ExternalLink=0 - LockOn.dll is not queried (diagnostic)"); return; }
-		HMODULE h = GetModuleHandleA("LockOn.dll");
-		if(h)
-		{
-			g_sloIsLockOn = (FnVoidBool)GetProcAddress(h, "SLO_IsLockOnActive");
-			g_sloGetTarget = (FnVoidU32)GetProcAddress(h, "SLO_GetTargetRefHandle");
-			g_sloSwitchKey = (FnVoidInt)GetProcAddress(h, "SLO_GetSwitchTargetKeyCode");
-		}
-		_MESSAGE("external: LockOn.dll lock-on query %s", g_sloIsLockOn ? "FOUND" : "not found (F key fallback)");
-	}
 
 	// ------------------------------------------------------------------ matematica de angulos
 	// No Skyrim a rotacao Z (guinada) e medida a partir de +Y, no sentido horario:
@@ -826,24 +799,8 @@ namespace
 	}
 
 	// ------------------------------------------------------------------ lock-on
-	// Estado real vindo da LockOn.dll, se existir; senao, o ultimo toque na tecla LockOnKey.
-	bool			g_lockKeyState = false;
-	DWORD			g_lockNoEnemySince = 0;
-	volatile LONG	g_lockActive = 0;
 	volatile LONG	g_lockCamFreeze = 0;		// 1 = alvo a morrer / execucao em curso: o lock nao escreve na camera nem no corpo
 	volatile LONG	g_lockOwn = 0;			// 1 = o lock-on PROPRIO do mod esta ligado
-	// Com lock-on ativo o AutoAim fica em pausa (modos 0 e 2); o modo 1 so vira o corpo.
-	bool LockPauses() { return g_lockActive && (g_cfg.lockOnMode == 0 || g_cfg.lockOnMode == 2); }
-
-	bool QueryLockOn()
-	{
-		if(g_sloIsLockOn)
-		{
-			__try { return g_sloIsLockOn(); }
-			__except(EXCEPTION_EXECUTE_HANDLER) { g_sloIsLockOn = NULL; return false; }
-		}
-		return g_lockKeyState;
-	}
 
 bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 
@@ -869,7 +826,8 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 		char buf[48];
 		if(o->type == 'i')
 		{
-			const int v = (int)(value + (value < 0 ? -0.5f : 0.5f));
+			int v = (int)(value + (value < 0 ? -0.5f : 0.5f));
+			if(_stricmp(o->key, "CameraMotor") == 0) { if(v < 0) v = 0; if(v > 1) v = 1; }
 			*(int *)o->ptr = v;
 			_snprintf_s(buf, sizeof(buf), _TRUNCATE, "%d", v);
 		}
@@ -984,7 +942,7 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 	int MvLearnState();
 	int MvFoundOffset();
 
-	// Estado para o menu: 0 = perfil efetivo (1 sem TDM, 2 TDM), 1 = LockOn.dll, 2 = TDM.dll (0/1), 3 = lock-on ativo
+	// Estado para o menu: 0 = perfil efetivo (1 sem TDM, 2 TDM), 3 = lock-on ativo
 	void N_LearnMovement(StaticFunctionTag *) { MvArm(); }
 
 	SInt32 N_Status(StaticFunctionTag *, SInt32 what)
@@ -992,8 +950,7 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 		switch(what)
 		{
 			case 0: return g_cfg.freeCamEnabled ? 2 : 1;		// v0.27.1: ao vivo (com o menu aberto o ciclo principal pode estar parado)
-			case 1: return g_sloIsLockOn ? 1 : 0;
-			case 3: return (g_lockActive || g_lockOwn) ? 1 : 0;
+			case 3: return g_lockOwn ? 1 : 0;
 			case 4: return DotFilesFound();
 			case 5: return MvLearnState();
 			case 6: return MvFoundOffset();
@@ -1009,7 +966,7 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 
 	// ------------------------------------------------------------------ escolha do alvo
 	UInt32 g_lastTargetId = 0;
-	volatile LONG	g_endReason = 0;		// por que a ultima sessao acabou: 0 tempo, 1 correr, 2 lock-on externo, 3 sem alvo, 4 lock-on proprio desligado, 5 primeira pessoa/arco
+	volatile LONG	g_endReason = 0;		// por que a ultima sessao acabou: 0 tempo, 1 correr, 2 (nao usado), 3 sem alvo, 4 lock-on proprio desligado, 5 primeira pessoa/arco
 	volatile LONG	g_forceCircle = 0;	// 1 = ignora o cone (usado pela ajuda do lock-on)
 	volatile LONG	g_active	= 0;		// 1 = sessao de combate em curso (o corpo encara o alvo mais proximo)
 	volatile LONG	g_shiftHeld = 0;		// Shift (ou outra tecla de ShiftKeys) carregado
@@ -1293,15 +1250,40 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 	// Devolve true se encontrou um alvo; escreve a guinada, a inclinacao (positiva = para cima),
 	// o formID e o handle. O alvo e SEMPRE o inimigo mais proximo, medido pela parte do corpo mais perto
 	// de ti (qualquer osso: cabeca, pernas, asas, cauda) e nao pelo centro; a guinada aponta para essa parte.
+	bool CameraRay(PlayerCharacter * player, float * o, float * d);
+	extern bool g_kFwd, g_kBack, g_kLeft, g_kRight;
+	extern volatile float g_moveStickX, g_moveStickY;
+	extern volatile DWORD g_moveStickTick;
 	bool FindTarget(Actor * player, float * outYaw, float * outPitchUp, UInt32 * outId, UInt32 * outHandle)
 	{
 		TESObjectCELL * cell = Engine::ParentCell(player);
 		if(!cell) return false;
 
 		const NiPoint3 me		= Engine::Position(player);
-		const float facing		= Engine::Rotation(player).z;
-		const float halfCone	= (g_cfg.coneDeg * 0.5f) * kPi / 180.0f;
-		const bool  cone		= (g_cfg.shape == 0) && !g_forceCircle;
+		float facing		= Engine::Rotation(player).z;
+		float halfCone		= (g_cfg.coneDeg * 0.5f) * kPi / 180.0f;
+		// Motor Hook + FreeCam: o alvo escolhe-se pela INTENCAO (camara + direcao das teclas ou do analogico), nao pela frente do corpo.
+		const bool hookSoftTarget = g_cfg.cameraMotor == 0 && InFreeCam() && !g_forceCircle;
+		const bool  cone		= ((g_cfg.shape == 0) || hookSoftTarget) && !g_forceCircle;
+		if(hookSoftTarget)
+		{
+			float co[3], cd[3];
+			if(CameraRay((PlayerCharacter *)player, co, cd)) facing = atan2f(cd[0], cd[1]);
+			float sx = (g_kRight ? 1.0f : 0.0f) - (g_kLeft ? 1.0f : 0.0f);
+			float sy = (g_kFwd ? 1.0f : 0.0f) - (g_kBack ? 1.0f : 0.0f);
+			const DWORD inputNow = GetTickCount();
+			if((DWORD)(inputNow - g_moveStickTick) <= 120 && sqrtf(g_moveStickX * g_moveStickX + g_moveStickY * g_moveStickY) >= 0.20f)
+			{
+				sx = g_moveStickX;
+				sy = g_moveStickY;
+			}
+			if(sx != 0.0f || sy != 0.0f)
+			{
+				facing = WrapPi(facing + atan2f(sx, sy));
+				halfCone = 70.0f * kPi / 180.0f;
+			}
+			else halfCone = 90.0f * kPi / 180.0f;
+		}
 		const float limitRad	= g_cfg.verticalLimitDeg * kPi / 180.0f;
 
 		UInt32 hostileIds[64], hostileHandles[64];
@@ -1397,7 +1379,10 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 			if(cone)
 			{
 				if(off > halfCone) continue;
-				score = nd * (1.0f + off / (kPi * 0.5f));
+				if(hookSoftTarget)
+					score = off / (halfCone > 0.001f ? halfCone : 0.001f) + 0.6f * (nd / (g_cfg.range > 1.0f ? g_cfg.range : 1.0f));
+				else
+					score = nd * (1.0f + off / (kPi * 0.5f));
 			}
 			else
 			{
@@ -1530,6 +1515,8 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 	volatile float	g_guardBase = 0.0f;
 	volatile DWORD	g_guardTick = 0;
 	volatile float	g_guardDist[8] = { 999.0f, 999.0f, 999.0f, 999.0f, 999.0f, 999.0f, 999.0f, 999.0f };	// v0.26.2: distancia a queda em cada direcao (15/30/R)
+	volatile DWORD	g_camHookTick = 0;			// ultima vez que o gancho da camara correu
+	volatile LONG	g_hkCalls = 0, g_hkCamWrites = 0, g_hkBodyWrites = 0, g_hkDirectBody = 0;	// so para o log
 	volatile LONG	g_menuGate = 0;				// v0.26.5: 1 = menu aberto (perks, lockpick, inventario...): nada escreve no jogo
 	volatile float	g_guardSpd = 0.0f;			// v0.26.5: velocidade horizontal (u/s) vista pelo EdgeGuard
 	volatile float	g_aheadCx = 0.0f, g_aheadCy = 0.0f, g_aheadHalf = 30.0f;	// v0.26.4: linha da viga vista a frente (centro, meia-largura)
@@ -1558,9 +1545,80 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 		if(g_taskIface && InterlockedExchange(&g_frameQueued, 1) == 0) g_taskIface->AddTask(new FrameTask());
 	}
 
+	// ---- Motor Hook: as escritas do lock e da camara ficam numa fila e so o gancho da camara as aplica, uma vez por frame, no fim do
+	// update da camara de 3a pessoa (depois de o jogo e o movimento terem escrito). Sem gancho vivo (1a pessoa, cavalo, menu) ou com
+	// CameraMotor=1 (thread antiga) a escrita e imediata, como antes.
+	struct CameraHookSlot { float * a; float v; DWORD touched; };
+	CameraHookSlot	g_cameraHookSlots[16] = {};
+	volatile LONG	g_cameraHookSlotsLock = 0;
+	void *			g_cameraHookOwner = NULL;
+	extern volatile LONG g_gameLive;
+
+	inline bool HookWritesLive() { return g_cfg.cameraMotor == 0 && g_camHookTick && (DWORD)(GetTickCount() - g_camHookTick) <= 100; }
+
+	void QueueCameraHookWrite(float * addr, float val)
+	{
+		if(!addr || !_finite(val)) return;
+		while(InterlockedExchange(&g_cameraHookSlotsLock, 1)) Sleep(0);
+		int i = 0;
+		for(; i < 16; ++i) if(g_cameraHookSlots[i].a == addr) break;
+		if(i == 16) { for(i = 0; i < 16; ++i) if(!g_cameraHookSlots[i].a) break; }		// espaco livre (a falta disto perdia todas as escritas)
+		if(i < 16)
+		{
+			g_cameraHookSlots[i].a = addr;
+			g_cameraHookSlots[i].v = val;
+			g_cameraHookSlots[i].touched = GetTickCount();
+		}
+		InterlockedExchange(&g_cameraHookSlotsLock, 0);
+	}
+
+	// Valor mais recente de um endereco: o ja guardado na fila (se houver) ou o actual. Assim duas correcoes no mesmo frame somam-se.
+	float CameraHookValue(float * addr, float cur)
+	{
+		float r = cur;
+		if(g_cfg.cameraMotor != 0) return r;
+		while(InterlockedExchange(&g_cameraHookSlotsLock, 1)) Sleep(0);
+		for(int i = 0; i < 16; ++i) if(g_cameraHookSlots[i].a == addr) { r = g_cameraHookSlots[i].v; break; }
+		InterlockedExchange(&g_cameraHookSlotsLock, 0);
+		return r;
+	}
+
+	void ClearCameraHookWrites()
+	{
+		while(InterlockedExchange(&g_cameraHookSlotsLock, 1)) Sleep(0);
+		for(int i = 0; i < 16; ++i) { g_cameraHookSlots[i].a = NULL; g_cameraHookSlots[i].v = 0.0f; g_cameraHookSlots[i].touched = 0; }
+		InterlockedExchange(&g_cameraHookSlotsLock, 0);
+	}
+
+	void ApplyCameraHookWrites()
+	{
+		PlayerCamera * cam = PlayerCamera::GetSingleton();
+		void * owner = cam ? (void *)cam->cameraState : NULL;
+		if(!g_gameLive || !g_cfg.enabled || g_menuGate || g_cfg.cameraMotor != 0 || owner != g_cameraHookOwner)
+		{
+			ClearCameraHookWrites();
+			g_cameraHookOwner = owner;
+			if(!owner || g_cfg.cameraMotor != 0) return;
+		}
+		CameraHookSlot loc[16]; int n = 0;
+		const DWORD now = GetTickCount();
+		while(InterlockedExchange(&g_cameraHookSlotsLock, 1)) Sleep(0);
+		for(int i = 0; i < 16; ++i)
+		{
+			if(!g_cameraHookSlots[i].a) continue;
+			if((DWORD)(now - g_cameraHookSlots[i].touched) <= 100) loc[n++] = g_cameraHookSlots[i];
+			g_cameraHookSlots[i].a = NULL;		// aplicada (ou velha demais): sai da fila
+		}
+		InterlockedExchange(&g_cameraHookSlotsLock, 0);
+		__try { for(int i = 0; i < n; ++i) *loc[i].a = loc[i].v; }
+		__except(EXCEPTION_EXECUTE_HANDLER) { }
+		if(n) InterlockedExchangeAdd(&g_hkCamWrites, n);
+	}
+
 	// Com SingleRotationWriter ligado a escrita fica guardada (a ultima por endereco) e e aplicada no proximo frame; senao e imediata.
 	void DeferF(float * addr, float val)
 	{
+		if(HookWritesLive()) { QueueCameraHookWrite(addr, val); return; }
 		if(!g_cfg.singleWriter || !g_taskIface) { *addr = val; return; }
 		while(InterlockedExchange(&g_deferLock, 1)) Sleep(0);
 		int i = 0;
@@ -1602,6 +1660,12 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 					++s_lines;
 					_MESSAGE("frametime: 10 s: avg %.1f ms (%.0f fps), worst %.0f ms, frames over 33 ms: %d, over 50 ms: %d | sensors mask 0x%X, lock %d, beam rail %d",
 							 s_sum / s_cnt, 1000.0 / (s_sum / s_cnt), s_max, s_o33, s_o50, (unsigned)g_envNeedMirror, (int)g_lockOwn, (int)g_railOn);
+					// Diagnostico do motor: se o gancho nao corre (calls 0) ou as escritas nao chegam, aparece aqui.
+					static LONG s_hc = 0, s_hw = 0, s_hb = 0, s_hd = 0;
+					const LONG hc = g_hkCalls, hw = g_hkCamWrites, hb = g_hkBodyWrites, hd = g_hkDirectBody;
+					_MESSAGE("camera motor: %s | 10 s: hook runs %ld, camera values applied %ld, body turns applied in the hook %ld, body turns written direct %ld",
+							 g_cfg.cameraMotor == 0 ? "Hook" : "old thread", (long)(hc - s_hc), (long)(hw - s_hw), (long)(hb - s_hb), (long)(hd - s_hd));
+					s_hc = hc; s_hw = hw; s_hb = hb; s_hd = hd;
 				}
 				s_sum = 0.0; s_max = 0.0; s_cnt = 0; s_o33 = 0; s_o50 = 0; s_t0 = now;
 			}
@@ -1618,13 +1682,15 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 	{
 		if(!cs) return;
 		float * off = (float *)(cs + 0xAC);
-		*off = WrapPi(*off - step);
+		DeferF(off, WrapPi(CameraHookValue(off, *off) - step));
 	}
 
 	// ------------------------------------------------------------------ botoes
 	bool	g_holdLeft = false, g_holdRight = false, g_holdExtra = false;
 	bool	g_kFwd = false, g_kBack = false, g_kLeft = false, g_kRight = false;
 	DWORD	g_lastHoldEvent = 0;
+	volatile float	g_moveStickX = 0.0f, g_moveStickY = 0.0f;	// analogico de andar (para o alvo por intencao)
+	volatile DWORD	g_moveStickTick = 0;
 	DWORD	g_lastScan = 0;
 
 	// ------------------------------------------------------------------ lock-on PROPRIO (F liga/desliga, M3 troca de alvo)
@@ -2076,7 +2142,7 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 
 	// v0.23.0: ritmo minimo (ms) das threads rapidas por modo de desempenho (0 leve, 1 normal, 2 potente) e medicao de CPU por thread
 	// v0.23.1: em combate (lock proprio/externo ou sessao de combate ativa) as threads correm sempre ao ritmo maximo (1 ms); o modo so afecta o resto do tempo
-	inline bool PerfCombat() { return g_lockOwn || g_lockActive || g_active; }
+	inline bool PerfCombat() { return g_lockOwn || g_active; }
 	// v0.28.0: modo efetivo = o escolhido (EnvPerformance, o maximo) ou, com EnvPerfAuto, o que o tempo de frame aguenta:
 	// frame medio > 33 ms (menos de 30 FPS) -> 0 (leve); > 22 ms (menos de 45 FPS) -> no maximo 1. Baixa depois de 1,5 s seguidos, sobe depois de 5 s.
 	volatile LONG g_perfEff = 2;
@@ -2397,7 +2463,6 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 		PlayerCharacter * player = Engine::Player();
 		if(!player) return;
 		if(g_lockOwn) { LockOff("key pressed"); return; }
-		if(g_lockActive) { _MESSAGE("lock: another lock-on (LockOn.dll) is active - remove it, this mod replaces it"); return; }
 
 		float ang = 0.0f;
 		const char * how = NULL;
@@ -4453,7 +4518,7 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 	// v0.23.0: a mascara Keytrace so e necessaria em combate: arma sacada e lock proprio/externo ligado
 	static bool CombatNow()
 	{
-		if(!(g_lockOwn || g_lockActive || g_active)) return false;		// v0.26.3: a sessao do AutoAim tambem conta
+		if(!(g_lockOwn || g_active)) return false;		// v0.26.3: a sessao do AutoAim tambem conta
 		bool drawn = false;
 		__try
 		{
@@ -4528,8 +4593,50 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 	// Um passo de "segurar o corpo no alvo". Corre no fim do update da camara de 3a pessoa (DU_AfterCameraUpdate, na thread do
 	// jogo, depois de o movimento ter escrito o seu rumo: um so escritor por frame). Quando o gancho da camara nao esta vivo
 	// (1a pessoa, cavalo) a HoldThread chama o mesmo passo.
-	volatile DWORD	g_camHookTick = 0;		// ultima vez que o gancho da camara correu
 	volatile LONG	g_hookHolds = 0, g_threadHolds = 0;	// so para o log (Probe)
+
+	// ---- Yaw do corpo: com o motor Hook (e o gancho vivo) o yaw pretendido fica pendente e e aplicado no gancho; senao e escrito logo.
+	volatile LONG	g_bodyYawLock = 0;
+	volatile LONG	g_bodyYawPendingValid = 0;
+	float			g_bodyYawPending = 0.0f;
+
+	void BodyYawLock() { while(InterlockedExchange(&g_bodyYawLock, 1)) Sleep(0); }
+
+	float BodyYawWithPending(float actorYaw)
+	{
+		BodyYawLock();
+		if(g_bodyYawPendingValid && HookWritesLive()) actorYaw = g_bodyYawPending;
+		InterlockedExchange(&g_bodyYawLock, 0);
+		return WrapPi(actorYaw);
+	}
+
+	void QueueBodyYawTarget(float target)
+	{
+		if(!_finite(target)) return;
+		target = WrapPi(target);
+		BodyYawLock();
+		if(HookWritesLive()) { g_bodyYawPending = target; g_bodyYawPendingValid = 1; }
+		else
+		{
+			g_bodyYawPendingValid = 0;
+			__try { PlayerCharacter * player = Engine::Player(); if(player) Engine::Rotation(player).z = target; }
+			__except(EXCEPTION_EXECUTE_HANDLER) { }
+			InterlockedIncrement(&g_hkDirectBody);
+		}
+		InterlockedExchange(&g_bodyYawLock, 0);
+	}
+
+	void ApplyQueuedBodyYaw()
+	{
+		BodyYawLock();
+		const bool valid = g_bodyYawPendingValid != 0;
+		const float target = g_bodyYawPending;
+		g_bodyYawPendingValid = 0;
+		InterlockedExchange(&g_bodyYawLock, 0);
+		if(!valid) return;
+		__try { PlayerCharacter * player = Engine::Player(); if(player) { Engine::Rotation(player).z = target; InterlockedIncrement(&g_hkBodyWrites); } }
+		__except(EXCEPTION_EXECUTE_HANDLER) { }
+	}
 
 	void HoldStepOnce()
 	{
@@ -4555,7 +4662,8 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 					float so[3], sd[3];
 					if((skx != 0.0f || sky != 0.0f) && CameraRay(player, so, sd)) wantYaw = WrapPi(atan2f(sd[0], sd[1]) + atan2f(skx, sky));
 				}
-				const float diff = WrapPi(wantYaw - rot.z);
+				const float curYaw = BodyYawWithPending(rot.z);
+				const float diff = WrapPi(wantYaw - curYaw);
 				++g_holdTicks;
 				float lim = 0.7f;
 				if(sprintNow || (LONG)(s_relUntil - tn) > 0)
@@ -4575,7 +4683,7 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 					UInt8 * hcs = ThirdPersonStatePtr();
 					if(hcs && *(hcs + 0xB4) && !BowAiming(player)) CameraHold(hcs, step);
 				}
-				rot.z = WrapPi(rot.z + step);
+				QueueBodyYawTarget(curYaw + step);
 			}
 			__except(EXCEPTION_EXECUTE_HANDLER) { }
 		}
@@ -4681,7 +4789,7 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 				if(cp < -up)
 				{
 					if(s_clampLogs < 20) { ++s_clampLogs; _MESSAGE("lockcam: camera pitch %.1f deg looks too far up - limited to %.0f deg", cp * 57.2958f, -g_cfg.lockCamUpDeg); }
-					*(float *)(cs + 0x54) = -up; *(float *)(cs + 0x58) = -up;
+					DeferF((float *)(cs + 0x54), -up); DeferF((float *)(cs + 0x58), -up);
 				}
 			}
 			{
@@ -5071,7 +5179,7 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 		if(seq == s_seq) return;
 		s_seq = seq;
 		if(g_cfg.lockPriority != 3 || !g_cfg.lockEnabled || !g_cfg.enabled) return;
-		if(g_lockActive || g_frozen || g_menuGate || PlayerAIDriven() || g_lockCamFreeze) return;
+		if(g_frozen || g_menuGate || PlayerAIDriven() || g_lockCamFreeze) return;
 		const UInt32 id = (UInt32)g_hitId;
 		if(!id || (DWORD)(now - g_hitTick) > 600) return;
 		if(g_lockOwn)
@@ -5787,36 +5895,6 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 		return device == kDeviceType_Keyboard && code == cfgCode;
 	}
 
-	// ---- ajuda do lock-on: trocar para o inimigo mais proximo
-	UInt32 SafeCallU32(FnVoidU32 f)
-	{
-		__try { return f ? f() : 0; }
-		__except(EXCEPTION_EXECUTE_HANDLER) { return 0; }
-	}
-
-	int SafeCallInt(FnVoidInt f)
-	{
-		__try { return f ? f() : 0; }
-		__except(EXCEPTION_EXECUTE_HANDLER) { return 0; }
-	}
-
-	UInt32 SafeFormIdFromHandle(UInt32 handle)
-	{
-		__try
-		{
-			UInt32 h = handle;
-			TESObjectREFR * ref = NULL;
-			if(LookupREFRByHandle(&h, &ref) && ref)
-			{
-				const UInt32 id = ref->formID;
-				ref->handleRefObject.DecRefHandle();
-				return id;
-			}
-		}
-		__except(EXCEPTION_EXECUTE_HANDLER) { }
-		return 0;
-	}
-
 	bool GameHasFocus()
 	{
 		HWND w = GetForegroundWindow();
@@ -5909,7 +5987,7 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 		const float ep = fabsf(errPitch) <= dz ? 0.0f : errPitch - (errPitch > 0.0f ? dz : -dz);
 		float * offZ = (float *)(hs + 0xAC);
 		float * offX = (float *)(hs + 0xB0);
-		*offZ = WrapPi(*offZ + StepToward(0.0f, ey, true, dtc, camMax, camSmooth));
+		DeferF(offZ, WrapPi(*offZ + StepToward(0.0f, ey, true, dtc, camMax, camSmooth)));
 		static PitchCal s_calH = { -1.0f, 0.0f, 0.0f, 0, false, 0 };
 		PitchCalStep(offX, s_calH, rayUp, errPitch, camMax, camSmooth, dz, "mounted");
 		static DWORD s_log = 0; static int s_n = 0;
@@ -6059,7 +6137,7 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 		else
 		{
 			NiPoint3 & rot = Engine::Rotation(player);
-			rot.z = WrapPi(rot.z + step);
+			QueueBodyYawTarget(BodyYawWithPending(rot.z) + step);
 		}
 		if(!s_t0) { s_t0 = now; s_cmd = 0.0f; s_ray0 = cy; }
 		s_cmd += step;
@@ -6122,13 +6200,12 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 	{
 		double lastQ = QpcSec();
 		int   phase = 0;					// 0 = parado, 1 = a seguir o alvo, 2 = a regressar (rumo e/ou inclinacao)
-		float homeYaw = 0.0f, homePitch = 0.0f;
+		float homeYaw = 0.0f, homePitch = 0.0f, returnTargetYaw = 0.0f;
+		UInt32 retargetCandidateId = 0;
+		DWORD retargetCandidateSince = 0;
 		DWORD returnStart = 0, lastRetarget = 0, noTargetSince = 0;
 		bool  returnYaw = false, prevActive = false, tiltUsed = false;
 		int   lastProfile = -1;
-		DWORD lastAssist = 0, lastSwitch = 0, keyAt = 0;
-		int   attempts = 0;
-		bool  wasLock = false;
 
 		for(;;)
 		{
@@ -6190,47 +6267,10 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 				else { g_endReason = 1; g_active = 0; phase = 0; }
 			}
 
-			// Outro lock-on (LockOn.dll) assumiu: o nosso larga.
-			if(g_lockOwn && g_lockActive) LockOff("another lock-on took over");
 			if(!g_cfg.lockEnabled && g_lockOwn) LockOff("lock-on disabled in the menu");
-
-			// Lock-on externo ativo (AutoAim em pausa): larga tudo, sem regressar ao rumo antigo.
-			if(LockPauses()) { phase = 0; if(g_active) g_endReason = 2; g_active = 0; }
 
 			// Primeira pessoa / arco: o AutoAim automatico larga (o lock proprio continua).
 			if(g_active && !g_lockOwn && AutoAimBlocked()) { g_endReason = 5; g_active = 0; phase = 0; }
-
-			// Lock-on assistido (LockOnMode=2): se o lock-on esta num inimigo que nao e o mais proximo,
-			// carrega na tecla de trocar alvo da LockOn.dll. Desliga-se sozinho se a tecla desligar o lock-on.
-			if(wasLock && !g_lockActive && keyAt && now - keyAt < 700 && !g_assistOff)
-			{
-				g_assistOff = 1;
-				_MESSAGE("lock-on assist: the switch key turned the lock-on OFF - assist disabled (set LockOnSwitchKey to another key or use LockOnMode 0/1)");
-			}
-			wasLock = g_lockActive != 0;
-			if(!g_lockActive) { attempts = 0; }
-			else if(g_cfg.lockOnMode == 2 && g_sloGetTarget && !g_assistOff && !g_cfg.logOnly && now - lastAssist >= 250)
-			{
-				lastAssist = now;
-				const UInt32 lh = SafeCallU32(g_sloGetTarget);
-				const UInt32 lockId = (lh && lh != 0xFFFFFFFF) ? SafeFormIdFromHandle(lh) : 0;
-				float ay = 0.0f, ap = 0.0f;
-				UInt32 nid = 0, nh = 0;
-				g_forceCircle = 1;
-				const bool ok = SafeFindTarget(player, &ay, &ap, &nid, &nh);
-				g_forceCircle = 0;
-				if(ok && lockId && nid != lockId && attempts < 3 && now - lastSwitch >= 900 && GameHasFocus())
-				{
-					int key = g_cfg.lockOnSwitchKey ? g_cfg.lockOnSwitchKey : SafeCallInt(g_sloSwitchKey);
-					if(key > 0 && key < 256)
-					{
-						_MESSAGE("lock-on assist: locked on %08X, nearest is %08X - pressing key %d (attempt %d)", lockId, nid, key, attempts + 1);
-						TapKey(key);
-						lastSwitch = now; keyAt = now; ++attempts;
-					}
-				}
-				else if(ok && nid == lockId) attempts = 0;
-			}
 
 			// Lock-on proprio: valida o alvo e calcula o ponto de mira.
 			SafeAutoCombatTick(player, now);
@@ -6245,18 +6285,32 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 				if(SafeFindTarget(player, &ty, &tp, &tid, &th))
 				{
 					noTargetSince = 0;
-					if(g_cfg.verbose || tid != g_lastTargetId)
-						_MESSAGE("target: formID %08X, yaw %.0f deg, pitch %.0f deg", tid, ty * 180.0f / kPi, tp * 180.0f / kPi);
-					g_lastTargetId = tid;
-					g_targetYaw = ty; g_targetPitchUp = tp; g_targetHandle = (LONG)th;
+					// Motor Hook + FreeCam: um candidato novo so substitui o alvo actual depois de 160 ms estavel (a primeira escolha e imediata).
+					const bool softHook = g_cfg.cameraMotor == 0 && freeCam;
+					bool acceptTarget = true;
+					if(softHook && g_lastTargetId && tid != g_lastTargetId)
+					{
+						if(retargetCandidateId != tid) { retargetCandidateId = tid; retargetCandidateSince = now; }
+						acceptTarget = (DWORD)(now - retargetCandidateSince) >= 160;
+					}
+					else retargetCandidateId = 0;
+					if(acceptTarget)
+					{
+						if(g_cfg.verbose || tid != g_lastTargetId)
+							_MESSAGE("target: formID %08X, yaw %.0f deg, pitch %.0f deg", tid, ty * 180.0f / kPi, tp * 180.0f / kPi);
+						g_lastTargetId = tid;
+						g_targetYaw = ty; g_targetPitchUp = tp; g_targetHandle = (LONG)th;
+						retargetCandidateId = 0;
+					}
 				}
 				else
 				{
+					retargetCandidateId = 0; retargetCandidateSince = 0;
 					if(!noTargetSince) noTargetSince = now;
-					else if(now - noTargetSince > 300) { g_endReason = 3; g_active = 0; noTargetSince = 0; }	// alvo saiu da area
+					else if(now - noTargetSince > (DWORD)((g_cfg.cameraMotor == 0 && freeCam) ? 800 : 300)) { g_endReason = 3; g_active = 0; noTargetSince = 0; }	// alvo saiu da area
 				}
 			}
-			if(!g_active) noTargetSince = 0;
+			if(!g_active) { noTargetSince = 0; retargetCandidateId = 0; retargetCandidateSince = 0; }
 
 			// Ponto no ecra: diz-se onde esta o alvo; o desenho e feito pela thread da interface (DotPump).
 			{
@@ -6284,7 +6338,7 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 			}
 			else if(!g_active && prevActive)
 			{
-				static const char * why[] = { "timeout", "sprint", "external lock-on active", "no target in range", "own lock-on off", "first person / bow (no AutoAim there)" };
+				static const char * why[] = { "timeout", "sprint", "(unused)", "no target in range", "own lock-on off", "first person / bow (no AutoAim there)" };
 				_MESSAGE("session end: %s", why[(g_endReason >= 0 && g_endReason < 6) ? g_endReason : 0]);
 			}
 			prevActive = (g_active != 0);
@@ -6453,20 +6507,22 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 							if(!s_hEase) s_hEase = now + 300;
 							float * oz = (float *)(hs + 0xAC); float * ox = (float *)(hs + 0xB0);
 							const float f = 1.0f - expf(-12.0f * dt);
-							*oz = WrapPi(*oz - *oz * f); *ox -= *ox * f;
-							if((LONG)(now - s_hEase) >= 0 || (fabsf(*oz) < 0.01f && fabsf(*ox) < 0.01f)) { *oz = 0.0f; *ox = 0.0f; *(hs + 0xB4) = 0; s_hOn = false; _MESSAGE("mounted: lock camera OFF (camera back to the horse)"); }
+							const float nextOz = WrapPi(*oz - *oz * f), nextOx = *ox - *ox * f;
+							DeferF(oz, nextOz); DeferF(ox, nextOx);
+							if((LONG)(now - s_hEase) >= 0 || (fabsf(nextOz) < 0.01f && fabsf(nextOx) < 0.01f)) { DeferF(oz, 0.0f); DeferF(ox, 0.0f); *(hs + 0xB4) = 0; s_hOn = false; _MESSAGE("mounted: lock camera OFF (camera back to the horse)"); }
 						}
 					}
 				}
 
 			__try { BeamSteerTick(player, dt, now); }
 			__except(EXCEPTION_EXECUTE_HANDLER) { }
+			const float yawNow = BodyYawWithPending(rot.z);
 			if(g_active && !suppress && !sprintHold)
 			{
 				if(phase == 0)
 				{
 					// Inicio da sessao: guarda de onde partimos (rumo e inclinacao do corpo).
-					homeYaw = rot.z;
+					homeYaw = yawNow;
 					homePitch = (firstPerson || fabsf(rot.x) > 0.6f) ? 0.0f : rot.x;		// a inclinacao herdada da 1a pessoa nao e para repor
 					tiltUsed = false;
 					phase = 1;
@@ -6484,7 +6540,7 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 						// (centrada no alvo) aponta. Antes o corpo ficava preso na direcao do inicio da puxada e so alcancava o alvo ao soltar.
 						float wyb = g_targetYaw; float ob[3], db[3];
 						if(CameraRay(player, ob, db)) wyb = atan2f(g_aimX - ob[0], g_aimY - ob[1]);
-						stepYaw = StepToward(rot.z, wyb, true, dt, maxRad, g_cfg.smoothing);
+						stepYaw = StepToward(yawNow, wyb, true, dt, maxRad, g_cfg.smoothing);
 					}
 					else
 					{
@@ -6511,7 +6567,7 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 						}
 					}
 				}
-				else stepYaw = StepToward(rot.z, g_targetYaw, true, dt, maxRad, g_cfg.smoothing);
+				else stepYaw = StepToward(yawNow, g_targetYaw, true, dt, maxRad, g_cfg.smoothing);
 				if(freeCam && g_cfg.cameraHoldTdm)
 				{
 					UInt8 * hcs = ThirdPersonStatePtr();
@@ -6522,7 +6578,7 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 						if(g_cfg.verbose && fabsf(stepYaw) > 0.001f) _MESSAGE("camhold: step %.3f free=%d offset=%.3f", stepYaw, (int)*(hcs + 0xB4), *(float *)(hcs + 0xAC));
 					}
 				}
-				rot.z = WrapPi(rot.z + stepYaw);
+				QueueBodyYawTarget(yawNow + stepYaw);
 
 				// Mira vertical: so o corpo (bracos).
 				if(useTilt)
@@ -6665,7 +6721,7 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 							}
 							else
 							{
-								*off = WrapPi(*off + StepToward(*off, want, true, dt, camMax, camSmooth));
+								DeferF(off, WrapPi(*off + StepToward(*off, want, true, dt, camMax, camSmooth)));
 							}
 						}
 
@@ -6768,23 +6824,45 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 			{
 				// A sessao acabou: o corpo repoe a inclinacao (sempre) e, se pedido, o rumo (so perfil normal,
 				// e nunca contra as teclas de andar).
-				const bool needYaw = returnAllowed && !g_moveHeld;
+				// Motor Hook + FreeCam (CameraHold): ao largar, o corpo vira para onde a camara esta a olhar e a camara nao se mexe.
+				bool hookFreeCamReturn = false;
+				if(g_cfg.cameraMotor == 0 && freeCam && g_cfg.cameraHoldTdm && !firstPerson && !g_moveHeld)
+				{
+					UInt8 * hcs = ThirdPersonStatePtr();
+					hookFreeCamReturn = hcs && *(hcs + 0xB4);
+				}
+				const bool needYaw = (returnAllowed || hookFreeCamReturn) && !g_moveHeld;
 				const bool needPitch = tiltUsed && fabsf(homePitch - rot.x) > 0.02f;
-				if(needYaw || needPitch) { phase = 2; returnStart = now; returnYaw = needYaw; }
+				if(needYaw || needPitch)
+				{
+					phase = 2; returnStart = now; returnYaw = needYaw; returnTargetYaw = homeYaw;
+					if(hookFreeCamReturn)
+					{
+						UInt8 * hcs = ThirdPersonStatePtr();
+						if(hcs) returnTargetYaw = WrapPi(yawNow + *(float *)(hcs + 0xAC));
+					}
+				}
 				else phase = 0;
 			}
 
 			if(phase == 2 && !g_active)
 			{
-				const float returnRad = g_cfg.returnSpeedDeg * kPi / 180.0f;
+				const bool hookReturn = g_cfg.cameraMotor == 0 && freeCam;
+				const float returnRad = hookReturn ? 14.0f : g_cfg.returnSpeedDeg * kPi / 180.0f;
 				bool done = true;
 
 				if(returnYaw && g_moveHeld) returnYaw = false;
 				if(returnYaw)
 				{
-					const float stepYaw = StepToward(rot.z, homeYaw, true, dt, returnRad, g_cfg.returnSmoothing);
-					rot.z = WrapPi(rot.z + stepYaw);
-					if(fabsf(WrapPi(homeYaw - rot.z)) >= 0.01f) done = false;
+					const float retTarget = hookReturn ? returnTargetYaw : homeYaw;
+					const float stepYaw = StepToward(yawNow, retTarget, true, dt, returnRad, hookReturn ? 0.0f : g_cfg.returnSmoothing);
+					if(hookReturn && g_cfg.cameraHoldTdm)
+					{
+						UInt8 * hcs = ThirdPersonStatePtr();
+						if(hcs && *(hcs + 0xB4) && !BowAiming(player)) CameraHold(hcs, stepYaw);
+					}
+					QueueBodyYawTarget(yawNow + stepYaw);
+					if(fabsf(WrapPi(retTarget - WrapPi(yawNow + stepYaw))) >= 0.01f) done = false;
 				}
 				if(tiltUsed)
 				{
@@ -6792,7 +6870,7 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 					if(fabsf(homePitch - rot.x) >= 0.01f) done = false;
 				}
 
-				if(done || (LONG)(now - returnStart) >= 6000) { phase = 0; tiltUsed = false; }
+				if(done || (LONG)(now - returnStart) >= (hookReturn ? 600 : 6000)) { phase = 0; tiltUsed = false; }
 			}
 		}
 		return 0;
@@ -6820,8 +6898,6 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 
 	bool AcquireAndTurn(int windowMs, bool /*extend*/)
 	{
-		// Lock-on ativo: LockOnMode=0 deixa o AutoAim em pausa.
-		if(LockPauses()) return false;
 		if(AutoAimBlocked()) return false;
 
 		if(g_active && !g_cfg.logOnly)
@@ -6903,17 +6979,15 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 			fov = cam->worldFOV;
 		}
 		__except(EXCEPTION_EXECUTE_HANDLER) { }
-		int sloNow = -1;
-		__try { if(g_sloIsLockOn) sloNow = g_sloIsLockOn() ? 1 : 0; } __except(EXCEPTION_EXECUTE_HANDLER) { }
 
 		int frFlag = -1; float frOff = 0.0f, camYawV = 0.0f;
 		{
 			UInt8 * c1 = ThirdPersonStatePtr();
 			if(c1) { frFlag = (int)*(c1 + 0xB4); frOff = *(float *)(c1 + 0xAC); camYawV = *(float *)(c1 + 0x5C); }
 		}
-		_MESSAGE("probe: state=%u camDist=%.1f fov=%.1f | player rotZ=%.3f rotX=%.3f | camYaw=%.3f freeRot=%d offset=%.3f | lock: ours=%d slo=%d | active=%d move=%d shift=%d own=%d",
+		_MESSAGE("probe: state=%u camDist=%.1f fov=%.1f | player rotZ=%.3f rotX=%.3f | camYaw=%.3f freeRot=%d offset=%.3f | lock: own=%d | active=%d move=%d shift=%d own=%d",
 				 st ? (unsigned)st->stateId : 0xFFFFu, camDist, fov, rot.z, rot.x, camYawV, frFlag, frOff,
-				 (int)g_lockActive, sloNow, (int)g_active, (int)g_moveHeld, (int)g_shiftHeld, (int)g_lockOwn);
+				 (int)g_lockOwn, (int)g_active, (int)g_moveHeld, (int)g_shiftHeld, (int)g_lockOwn);
 
 		{
 			float o[3], d[3];
@@ -6987,22 +7061,6 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 
 			if(g_cfg.probe) ProbeTick();
 
-			// Estado do lock-on (real, pela LockOn.dll, ou estimado pela tecla).
-			g_lockActive = QueryLockOn() ? 1 : 0;
-			if(g_lockActive && !g_sloIsLockOn)
-			{
-				// Sem a LockOn.dll: desliga-se sozinho quando ja nao ha inimigos em combate (2 s seguidos).
-				PlayerCharacter * p = Engine::Player();
-				UInt32 ids[8];
-				if(p && CollectHostileIds(p, ids, NULL, 8) == 0)
-				{
-					if(!g_lockNoEnemySince) g_lockNoEnemySince = GetTickCount();
-					else if(GetTickCount() - g_lockNoEnemySince > 2000) { g_lockKeyState = false; g_lockActive = 0; g_lockNoEnemySince = 0; _MESSAGE("lock-on assumed OFF (no enemies in combat)"); }
-				}
-				else g_lockNoEnemySince = 0;
-			}
-			if(LockPauses()) { if(g_active) g_endReason = 2; g_active = 0; }
-
 			bool holdBtnSeen = false;
 			bool extraHeldNow = false;
 			for(InputEvent * e = *events; e; e = e->next)
@@ -7033,7 +7091,11 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 					if(!DeviceAllows(2)) continue;
 					g_padTick = GetTickCount();
 					if(*(UInt32 *)((UInt8 *)e + 0x14) == 0x0B)			// analogico esquerdo (movimento): o modulo de movimento usa-o
-						DU_MoveStick(*(float *)((UInt8 *)e + 0x18), *(float *)((UInt8 *)e + 0x1C));
+					{
+						const float mx = *(float *)((UInt8 *)e + 0x18), my = *(float *)((UInt8 *)e + 0x1C);
+						if(_finite(mx) && _finite(my)) { g_moveStickX = mx; g_moveStickY = my; g_moveStickTick = GetTickCount(); }
+						DU_MoveStick(mx, my);
+					}
 					if(*(UInt32 *)((UInt8 *)e + 0x14) == 0x0C)			// analogico direito
 					{
 						const float sx = *(float *)((UInt8 *)e + 0x18), sy = *(float *)((UInt8 *)e + 0x1C);
@@ -7112,16 +7174,6 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 				{
 					const int code = (int)button->keyMask;
 					if(InList(g_shiftKeys, g_numShiftKeys, code)) g_shiftHeld = held ? 1 : 0;
-
-					// Tecla de reserva do lock-on (so quando nao ha LockOn.dll): cada toque liga/desliga.
-					if(g_cfg.lockOnKey && !g_sloIsLockOn && pressedNow && code == g_cfg.lockOnKey)
-					{
-						g_lockKeyState = !g_lockKeyState;
-						g_lockNoEnemySince = 0;
-						g_lockActive = g_lockKeyState ? 1 : 0;
-						if(LockPauses()) g_active = 0;
-						_MESSAGE("lock-on key: lock-on assumed %s", g_lockKeyState ? "ON" : "OFF");
-					}
 
 					// Botoes extra: toque (ataque carregado, etc.) e segurar (bloqueio de armas duplas, etc.).
 					if(pressedNow && g_cfg.tapAssist && InList(g_tapKeys, g_numTapKeys, code))
@@ -7212,7 +7264,6 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 					const bool ok = DU_StartMovement();
 					_MESSAGE("movement/camera module: %s", ok ? "installed" : "NOT installed");
 				}
-				ResolveExternal();
 				KtResolveMod();
 				EnvResolveMod();
 				KtInstall();
@@ -7285,7 +7336,10 @@ void __cdecl DU_LogLine(const char* line) { _MESSAGE("move: %s", line ? line : "
 void __cdecl DU_AfterCameraUpdate()
 {
 	g_camHookTick = GetTickCount();
+	InterlockedIncrement(&g_hkCalls);
 	if(g_fastHold) { InterlockedIncrement(&g_hookHolds); HoldStepOnce(); }
+	ApplyQueuedBodyYaw();
+	ApplyCameraHookWrites();
 }
 bool __cdecl DU_MoveAllowed()
 {
