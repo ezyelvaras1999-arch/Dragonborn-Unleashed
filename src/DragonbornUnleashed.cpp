@@ -205,6 +205,14 @@ namespace
 		int		lockArrowTilt;		// v0.25.0: 1 = com o lock e um arco, a flecha sai mais reta (INI f1P/f3PArrowTiltUpAngle), reposto ao largar
 		int		beamRail;			// v0.25.0: 1 = em cima da viga o movimento lateral e removido (trilho) e o jogador e puxado ao centro
 		int		beamEnd;			// v0.26.2: 1 = no fim da viga o movimento abranda e para (soltar e premir outra vez deixa-te cair)
+		float	lockBowRangeMult;	// v0.34.0: com arco o lock so larga a (alcance x 1,25 x isto)
+		int		lockBowSnapMs;		// v0.34.0: duracao do "encaixe" ao comecar a puxar o arco
+		float	lockBowSnapSpeed;	// v0.34.0: graus/s maximos durante o encaixe
+		float	lockBowSnapSmooth;	// v0.34.0: suavizacao do encaixe
+		float	lockBowSmooth;		// v0.34.0: suavizacao do seguimento depois do encaixe
+		float	lockBowSpeed;		// v0.34.0: graus/s maximos do seguimento com arco
+		int		arrowGravityZero;	// v0.34.0: 1 = flechas e virotes sem gravidade (voo recto)
+		float	aimGroundMargin;	// v0.34.0: o ponto de mira nunca fica abaixo dos pes do alvo + isto (0 = desligado)
 		float	bowTiltRate;		// v0.26.5: graus/s maximos da inclinacao do corpo com arco+lock (suaviza o "zoom")
 		int		beamCamSteer;		// v0.26.4: 1 = o assist da viga roda a camera/corpo (antigo); 0 = camera livre, so o movimento e preso (default)
 		float	beamSpeed;			// v0.26.3: fator da velocidade ao longo da viga (0.3-1.0)
@@ -395,6 +403,14 @@ namespace
 		{ "BeamRail",				'i', &g_cfg.beamRail,			1.0f },
 		{ "BeamEndSlow",			'i', &g_cfg.beamEnd,			1.0f },
 		{ "BowTiltRate",			'f', &g_cfg.bowTiltRate,		60.0f },
+		{ "LockBowRangeMult",		'f', &g_cfg.lockBowRangeMult,	2.0f },
+		{ "LockBowSnapMs",			'i', &g_cfg.lockBowSnapMs,		250.0f },
+		{ "LockBowSnapSpeed",		'f', &g_cfg.lockBowSnapSpeed,	120.0f },
+		{ "LockBowSnapSmooth",		'f', &g_cfg.lockBowSnapSmooth,	40.0f },
+		{ "LockBowSmooth",			'f', &g_cfg.lockBowSmooth,		120.0f },
+		{ "LockBowSpeed",			'f', &g_cfg.lockBowSpeed,		1432.0f },
+		{ "ArrowGravityZero",		'i', &g_cfg.arrowGravityZero,	1.0f },
+		{ "AimGroundMargin",		'f', &g_cfg.aimGroundMargin,	20.0f },
 		{ "BeamCamSteer",			'i', &g_cfg.beamCamSteer,		0.0f },
 		{ "BeamSpeed",				'f', &g_cfg.beamSpeed,		0.85f },
 		{ "BeamJumpAlign",			'i', &g_cfg.beamJumpAlign,	1.0f },
@@ -1576,12 +1592,16 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 	float CameraHookValue(float * addr, float cur)
 	{
 		float r = cur;
-		if(g_cfg.cameraMotor != 0) return r;
+		if(!HookWritesLive()) return r;
+		const DWORD now = GetTickCount();
 		while(InterlockedExchange(&g_cameraHookSlotsLock, 1)) Sleep(0);
-		for(int i = 0; i < 16; ++i) if(g_cameraHookSlots[i].a == addr) { r = g_cameraHookSlots[i].v; break; }
+		for(int i = 0; i < 16; ++i) if(g_cameraHookSlots[i].a == addr) { if((DWORD)(now - g_cameraHookSlots[i].touched) <= 100) r = g_cameraHookSlots[i].v; break; }
 		InterlockedExchange(&g_cameraHookSlotsLock, 0);
 		return r;
 	}
+	// v0.34.0: leitura "com o pendente". No modo Hook a thread de 1 ms corre ~16 vezes por frame mas a camera so e escrita uma vez por frame;
+	// ler o valor REAL fazia cada iteracao repetir o mesmo passo (a correcao nao acumulava) e o erro nunca encolhia entre frames (oscilacao lateral do arco).
+	inline float RdF(float * addr) { return CameraHookValue(addr, *addr); }
 
 	void ClearCameraHookWrites()
 	{
@@ -2278,7 +2298,7 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 		if(!best)
 		{
 			static int s_dn = 0;
-			if(s_dn < 40) { ++s_dn; _MESSAGE("sniper: %d actors (%d in the cell, %d more from the engine process list); rejected: dead %d, no body %d, ally/mount %d, not eligible %d, off the crosshair %d, no line of sight %d; closest to the crosshair: %08X at %.0f units, %.1f deg", n, n0, n - n0, rejLife, rejNoBody, rejRole, rejElig, rejAng, rejLos, (unsigned)nearId, nearDist, nearAng * 180.0f / kPi); }
+			if(s_dn < 40) { ++s_dn; _MESSAGE("sniper: %d actors (%d in the cell, %d more from the engine process list); rejected: dead %d, no body %d, ally/mount %d, not eligible %d, off the crosshair %d, no line of sight %d; closest to the crosshair: %08X at %.0f units, %.1f deg", n, n0, n - n0, rejLife, rejNoBody, rejRole, rejElig, rejAng, rejLos, (unsigned)nearId, nearDist, nearAng < 10.0f ? nearAng * 180.0f / kPi : -1.0f); }
 		}
 		if(best && outAngle) *outAngle = bestAng;
 		return best;
@@ -2558,6 +2578,38 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 		return false;
 	}
 
+	// v0.34.0: flechas / virotes sem gravidade (voo recto). A gravidade e a velocidade sao campos do registo do projetil (BGSProjectile).
+	// Offsets fixos do jogo (LE 1.9.32): TESAmmo + 0x8C = projetil; BGSProjectile + 0x48 = dados (+4 gravidade, +8 velocidade, +C alcance).
+	// Aplica-se a municao equipada (a primeira vez que e vista) e e reposta se a opcao for desligada.
+	struct ArrowRec { UInt8 * pr; float grav0; };
+	ArrowRec		g_arrowRecs[8] = {};
+	volatile LONG	g_arrowTuned = 0;
+	float			g_arrowSpeedRec = 0.0f, g_arrowGravRec = 0.0f;
+	inline float ProjGravityNow() { return g_arrowTuned ? 0.0f : g_cfg.projectileGravity; }
+	void ArrowTune(TESForm * f)
+	{
+		__try
+		{
+			if(!f || f->formType != kFormType_Ammo) return;
+			UInt8 * pr = *(UInt8 **)((UInt8 *)f + 0x8C);
+			if(!pr || ((TESForm *)pr)->formType != 0x3F) return;
+			float * grav = (float *)(pr + 0x48 + 4);
+			const float speed = *(float *)(pr + 0x48 + 8);
+			int i = 0; for(; i < 8; ++i) if(g_arrowRecs[i].pr == pr) break;
+			if(i == 8)
+			{
+				for(i = 0; i < 8; ++i) if(!g_arrowRecs[i].pr) break;
+				if(i == 8) return;
+				g_arrowRecs[i].pr = pr; g_arrowRecs[i].grav0 = *grav;
+				_MESSAGE("arrow: ammo %08X projectile %08X | gravity %.3f speed %.0f range %.0f%s", (unsigned)f->formID, (unsigned)((TESForm *)pr)->formID, *grav, speed, *(float *)(pr + 0x48 + 12), g_cfg.arrowGravityZero ? " -> gravity set to 0" : "");
+			}
+			g_arrowSpeedRec = speed; g_arrowGravRec = g_arrowRecs[i].grav0;
+			if(g_cfg.arrowGravityZero) { *grav = 0.0f; g_arrowTuned = 1; }
+			else { *grav = g_arrowRecs[i].grav0; g_arrowTuned = 0; }
+		}
+		__except(EXCEPTION_EXECUTE_HANDLER) { }
+	}
+
 	// v0.18.2: ha flechas / virotes equipados? (so conta como "nao" se o inventario foi lido e nao tem municao equipada)
 	bool AmmoReady(PlayerCharacter * player)
 	{
@@ -2574,6 +2626,7 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 			if(ecc && ecc->data && ecc->data->objList)
 			{
 				int entries = 0; bool worn = false;
+				TESForm * wornAmmo = NULL;
 				for(EntryDataList::Iterator it = ecc->data->objList->Begin(); !it.End() && entries < 2000; ++it)
 				{
 					InventoryEntryData * e = it.Get();
@@ -2582,10 +2635,11 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 					for(ExtendDataList::Iterator j = e->extendDataList->Begin(); !j.End(); ++j)
 					{
 						BaseExtraList * b = j.Get();
-						if(b && b->HasType(kExtraData_Worn)) { worn = true; break; }
+						if(b && b->HasType(kExtraData_Worn)) { worn = true; wornAmmo = e->type; break; }
 					}
 					if(worn) break;
 				}
+				if(wornAmmo) ArrowTune(wornAmmo);
 				res = worn || entries == 0;			// lista vazia: nao se sabe, assume que ha
 			}
 		}
@@ -4960,7 +5014,8 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 		const float ex = pos.x - me.x, ey = pos.y - me.y, ez = pos.z - me.z;
 		const float dist3 = sqrtf(ex * ex + ey * ey + ez * ez);
 		{
-			const float lim = g_lockSniper ? g_cfg.lockSniperMax * 1.1f : g_cfg.lockRange * 1.25f;
+			float lim = g_lockSniper ? g_cfg.lockSniperMax * 1.1f : g_cfg.lockRange * 1.25f;
+			if(!g_lockSniper && g_cfg.lockBowRangeMult > 1.0f && BowEquipped(player)) lim *= g_cfg.lockBowRangeMult;		// v0.34.0: com arco o lock nao larga a meio do puxao
 			if(dist3 > lim) { LockOff("target too far"); return; }
 			g_dotWarnDist = (g_cfg.lockRangeWarn && dist3 > lim * (float)g_cfg.lockRangeWarnPct * 0.01f) ? 1 : 0;
 		}
@@ -5092,7 +5147,7 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 					if(t > 3.0f) { t = 3.0f; break; }
 				}
 				ax = px; ay = py;
-				az = pz + (bow ? 0.5f * g_cfg.projectileGravity * t * t : 0.0f);
+				az = pz + (bow ? 0.5f * ProjGravityNow() * t * t : 0.0f);
 				static DWORD lastPredLog = 0;
 				if(g_cfg.verbose && now - lastPredLog > 400)
 				{
@@ -5100,10 +5155,11 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 					_MESSAGE("predict: %s dist %.0f speed %.0f flight %.2fs | target speed %.0f u/s | lead (%.0f, %.0f, %.0f) drop +%.0f",
 							 bow ? "bow" : "spell", dist, speed, t, sqrtf(g_lockVel[0] * g_lockVel[0] + g_lockVel[1] * g_lockVel[1] + g_lockVel[2] * g_lockVel[2]),
 							 px - (pos.x + g_lockOff[0]), py - (pos.y + g_lockOff[1]), pz - (pos.z + g_lockOff[2]),
-							 bow ? 0.5f * g_cfg.projectileGravity * t * t : 0.0f);
+							 bow ? 0.5f * ProjGravityNow() * t * t : 0.0f);
 				}
 			}
 		}
+		if(g_cfg.aimGroundMargin > 0.0f) { const float minZ = pos.z + g_cfg.aimGroundMargin; if(az < minZ) az = minZ; }		// v0.34.0: a mira nunca vai abaixo do chao do alvo
 		g_aimX = ax; g_aimY = ay; g_aimZ = az;
 		g_lockCenter[0] = pos.x + g_lockOff[0]; g_lockCenter[1] = pos.y + g_lockOff[1]; g_lockCenter[2] = pos.z + g_lockOff[2];
 
@@ -6355,6 +6411,9 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 			// v0.18.2: cauda de soltura. Ao soltar a flecha o corpo/camera mantem o comportamento de "puxando" durante BowReleaseTailMs.
 			const bool bowRaw = g_cfg.bowLockCamera && BowAiming(player);
 			static bool s_prevRaw = false; static DWORD s_tailUntil = 0;
+			static DWORD s_drawT0 = 0;
+			if(bowRaw && !s_prevRaw) s_drawT0 = now;
+			if(!bowRaw && s_prevRaw) _MESSAGE("shot: draw held %lu ms | arrow speed %.0f, original gravity %.3f, gravity %s | aim error at release: yaw %.2f deg pitch %.2f deg", (unsigned long)(now - s_drawT0), g_arrowSpeedRec, g_arrowGravRec, g_arrowTuned ? "0" : "game", g_ctrErrYaw * 57.2958f, g_ctrErrPitch * 57.2958f);
 			if(bowRaw) s_tailUntil = 0;
 			else if(s_prevRaw && g_lockOwn)
 			{
@@ -6637,19 +6696,19 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 					// nos primeiros 200 ms depois de puxar ha um "encaixe" imediato no alvo (em vez de a camera o alcancar aos poucos).
 					static DWORD s_bowSnapUntil = 0; static bool s_bowPrev = false;
 					const bool instBow = bowLockCam && g_cfg.lockBowInstant;
-					if(instBow && !s_bowPrev) s_bowSnapUntil = now + 200;
+					if(instBow && !s_bowPrev) s_bowSnapUntil = now + (DWORD)(g_cfg.lockBowSnapMs > 0 ? g_cfg.lockBowSnapMs : 1);
 					s_bowPrev = instBow;
 					const bool snapNow = instBow && (LONG)(s_bowSnapUntil - now) > 0;
 					const float gainC = !freeCam ? 1.0f : (instBow ? 1.0f : (gentle ? 0.8f : 0.5f));		// v0.28.4: Normal = modo duro: correcao total, sem suavizacao
-					const float camSmooth = !freeCam ? (tailOn ? 4.0f + 26.0f * tailFrac : 30.0f) : instBow ? (snapNow ? 400.0f : 120.0f) : (gentle ? (g_cfg.lockCameraSmooth > 14.0f ? g_cfg.lockCameraSmooth : 14.0f) : (viewCtl ? softSm : g_cfg.lockCameraSmooth));
+					const float camSmooth = !freeCam ? (tailOn ? 4.0f + 26.0f * tailFrac : 30.0f) : instBow ? (snapNow ? g_cfg.lockBowSnapSmooth : g_cfg.lockBowSmooth) : (gentle ? (g_cfg.lockCameraSmooth > 14.0f ? g_cfg.lockCameraSmooth : 14.0f) : (viewCtl ? softSm : g_cfg.lockCameraSmooth));
 					const float dzRad = viewCtl ? softDz : ((bowLockCam || !freeCam) ? 0.0f : g_cfg.camDeadZoneDeg * kPi / 180.0f);		// v0.28.2: perfil Normal sem zona morta: a mira fica no centro do alvo
-					const float camMax = !freeCam ? 50.0f : instBow ? 25.0f : (gentle ? maxRad : (viewCtl ? softMax : maxRad));
+					const float camMax = !freeCam ? 50.0f : instBow ? (snapNow ? g_cfg.lockBowSnapSpeed : g_cfg.lockBowSpeed) * kPi / 180.0f : (gentle ? maxRad : (viewCtl ? softMax : maxRad));
 					UInt8 * cs = ThirdPersonStatePtr();
 					if(cs)
 					{
 						if(!*(cs + 0xB4))
 						{
-							float cy = *(float *)(cs + 0x5C);
+							float cy = RdF((float *)(cs + 0x5C));
 							float wantYaw = g_targetYaw;
 							// v0.15.1: o erro medido pela direcao REAL da camera so muda uma vez por frame; corrigi-lo a cada 1 ms
 							// aplicava a mesma correcao ~16 vezes e a camera oscilava. So se corrige quando ha leitura nova.
@@ -6694,7 +6753,8 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 						else
 						{
 							float * off = (float *)(cs + 0xAC);
-							float want = WrapPi(g_targetYaw - rot.z);
+							const float offNow = RdF(off);
+							float want = WrapPi(g_targetYaw - yawNow);
 							const float dzO = viewCtl ? softDz : dzRad;
 							if(gentle)
 							{
@@ -6709,19 +6769,19 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 								if(CameraRay(player, o3, d3))
 								{
 									const float rayYaw = atan2f(d3[0], d3[1]);
-									if(!s_have || fabsf(WrapPi(rayYaw - s_ray)) >= 0.00002f) { s_ray = rayYaw; s_r0 = rayYaw; s_rot0 = rot.z; s_off0 = *off; s_have = true; }
-									const float predicted = WrapPi(s_r0 + WrapPi(rot.z - s_rot0) + WrapPi(*off - s_off0));
+									if(!s_have || fabsf(WrapPi(rayYaw - s_ray)) >= 0.00002f) { s_ray = rayYaw; s_r0 = rayYaw; s_rot0 = yawNow; s_off0 = offNow; s_have = true; }
+									const float predicted = WrapPi(s_r0 + WrapPi(yawNow - s_rot0) + WrapPi(offNow - s_off0));
 									const float err = WrapPi(atan2f(g_aimX - o3[0], g_aimY - o3[1]) - predicted);
 									g_ctrErrYaw = err;
-									if(fabsf(err) <= dzO) want = *off;
-									else want = WrapPi(*off + err - (err > 0.0f ? dzO : -dzO));
+									if(fabsf(err) <= dzO) want = offNow;
+									else want = WrapPi(offNow + err - (err > 0.0f ? dzO : -dzO));
 								}
-								else want = *off;
-								DeferF(off, WrapPi(*off + StepToward(*off, want, true, dt, camMax, camSmooth)));
+								else want = offNow;
+								DeferF(off, WrapPi(offNow + StepToward(offNow, want, true, dt, camMax, camSmooth)));
 							}
 							else
 							{
-								DeferF(off, WrapPi(*off + StepToward(*off, want, true, dt, camMax, camSmooth)));
+								DeferF(off, WrapPi(offNow + StepToward(offNow, want, true, dt, camMax, camSmooth)));
 							}
 						}
 
@@ -6734,7 +6794,7 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 						else if(g_cfg.lockCameraPitch && CameraRay(player, o, dd))
 						{
 							const float hx = g_aimX - o[0], hy = g_aimY - o[1];
-							float cp = *(float *)(cs + 0x54);
+							float cp = RdF((float *)(cs + 0x54));
 							// v0.16.1: com o arco puxado a inclinacao e corrigida pelo erro REAL (ponto de mira vs centro do ecra), uma vez por leitura.
 							float want = -atan2f(g_aimZ - o[2], sqrtf(hx * hx + hy * hy) > 1.0f ? sqrtf(hx * hx + hy * hy) : 1.0f);
 							if(gentle)

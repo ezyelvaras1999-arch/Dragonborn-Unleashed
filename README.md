@@ -24,3 +24,11 @@ Versão: 0.3.0-dev. Licença: GPL-3.0 (ver `LICENSE`).
 ## Capturar teclas no menu
 
 No KHA-OS, carrega numa ação de tecla (por exemplo "Tecla do lock") e prime a tecla, o botão do rato ou o botão do comando. Esc cancela, Tab é ignorado e Retrocesso limpa. Enquanto espera, o jogo ignora o input e aparece um aviso com o tema do KHA-OS; a etiqueta da ação mostra a tecla atual. No `.ini` o teclado é o código DIK, o rato é 256 mais o botão e o comando é 512 mais o botão do jogo (ver comentários do `.ini`).
+
+## Arco (zip C)
+
+- Corrigido o balanco lateral da camera ao mirar com arco no motor Hook: a thread de 1 ms agora le o valor pendente (ainda por escrever no frame) em vez do valor real, por isso as correcoes acumulam e o erro encolhe entre frames.
+- O encaixe ao puxar o arco e mais suave e ajustavel (`LockBowSnapMs`, `LockBowSnapSpeed`, `LockBowSnapSmooth`, `LockBowSmooth`, `LockBowSpeed`).
+- O lock nao larga a meio do puxao por distancia: `LockBowRangeMult` (por omissao 2.0).
+- `ArrowGravityZero=1`: flechas e virotes sem gravidade; o log regista (`arrow:` e `shot:`) a velocidade e o tempo de puxao de cada disparo para medir a potencia.
+- `AimGroundMargin=20`: a mira nunca fica abaixo dos pes do alvo.
