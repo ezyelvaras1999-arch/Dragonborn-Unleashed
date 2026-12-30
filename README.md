@@ -56,3 +56,8 @@ No KHA-OS, carrega numa ação de tecla (por exemplo "Tecla do lock") e prime a 
 
 - `BehaviorScan=1` (ini): 8 s depois do arranque, numa thread de prioridade baixa, procura no `TESV.exe` (em memoria) as strings `0_master`, `Behaviors`, `.hkx`, `hk_2010`, os pontos do codigo que as usam e as vtables (RTTI) das classes Havok/behavior. Escreve linhas `behavior-scan:` no log. Nao altera nada no jogo e nao faz hooks.
 - Serve para eu localizar o carregamento do behavior sem depurador; a injecao so entra depois, noutro zip.
+
+## Behavior - leitura das funcoes e desvio de registo (zip H)
+
+- O scan escreve tambem o texto completo das strings `behavior`/`master`/`hkx`, os primeiros 256 bytes das funcoes `004333E0`, `0055ED60` e `01023580`, as chamadas que fazem e quem as chama.
+- `BehaviorTrace=1`: um desvio minimo (so regista; nao altera argumentos, registos nem retorno) em `004333E0` e `0055ED60`. Linhas `behavior-trace:` com o retorno, `ecx` e os 4 primeiros argumentos (com o texto, se forem strings). No maximo 70 linhas por funcao. Se a funcao nao comecar como esperado, nao instala nada. 0 desliga.

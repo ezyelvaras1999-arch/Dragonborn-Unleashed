@@ -210,6 +210,7 @@ namespace
 		float	aimTolerance;		// v0.37.0: graus: o ponto de mira so se mexe quando o desvio passa disto (ignora oscilacoes pequenas)
 		int		leadSmoothMs;		// v0.37.0: filtro (ms) do avanco da previsao (0 = sem filtro)
 		int		behaviorScan;		// v0.38.0: 1 = procura (so leitura) as funcoes/vtables do behavior no TESV.exe e escreve no log
+		int		behaviorTrace;		// v0.39.0: 1 = desvio de registo (nao altera nada) nas funcoes 004333E0 / 0055ED60
 		int		softSelect;			// v0.36.0: escolha do soft target: 0 = intencao (cone), 1 = circulo (o mais perto), 2 = misto (circulo + preferencia pela intencao)
 		float	lockBowFollow;		// v0.36.0: frequencia (rad/s) do seguidor criticamente amortecido do corpo com o arco puxado (0 = antigo)
 		float	arrowSpeedMult;		// v0.35.0: multiplicador da velocidade das flechas/virotes (1 = vanilla)
@@ -424,6 +425,7 @@ namespace
 		{ "AimTolerance",			'f', &g_cfg.aimTolerance,		1.0f },
 		{ "LeadSmoothMs",			'i', &g_cfg.leadSmoothMs,		250.0f },
 		{ "BehaviorScan",			'i', &g_cfg.behaviorScan,		1.0f },
+		{ "BehaviorTrace",			'i', &g_cfg.behaviorTrace,	1.0f },
 		{ "SoftSelect",			'i', &g_cfg.softSelect,		2.0f },
 		{ "LockBowFollow",			'f', &g_cfg.lockBowFollow,		18.0f },
 		{ "ArrowSpeedMult",		'f', &g_cfg.arrowSpeedMult,	1.0f },
@@ -6364,7 +6366,7 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 	{
 		struct Sec { UInt8 * b; DWORD size; DWORD ch; char name[9]; };
 		static Sec g_sec[24]; static int g_nsec = 0; static int g_lines = 0;
-		static const int kMaxLines = 260;
+		static const int kMaxLines = 520;
 
 		static void Line(const char * fmt, ...)
 		{
@@ -6463,6 +6465,180 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 			}
 			if(!printed) Line("class %s: type %08X, vtable not found", cls, (unsigned)tdesc);
 		}
+		// ---- zip H: texto completo das strings, funcoes, quem as chama e desvio de registo ----
+		static void WholeString(const char * needle, int maxHits)
+		{
+			UInt32 hits[16];
+			const int n = FindBytes((const UInt8 *)needle, (int)strlen(needle), hits, maxHits, false, true, 1);
+			Line("text \"%s\": %d hit(s)", needle, n);
+			for(int i = 0; i < n; ++i)
+			{
+				char t[130]; int w = 0; t[0] = 0;
+				__try
+				{
+					UInt32 b = hits[i]; int back = 0;
+					while(back < 90 && ((const UInt8 *)b)[-1] >= 32 && ((const UInt8 *)b)[-1] < 127) { --b; ++back; }
+					const char * c = (const char *)b;
+					while(w < 120 && c[w] >= 32 && c[w] < 127) { t[w] = c[w]; ++w; }
+					t[w] = 0;
+				}
+				__except(EXCEPTION_EXECUTE_HANDLER) { }
+				Line("  at %08X: \"%s\"", (unsigned)hits[i], t);
+			}
+		}
+		static void DumpFunction(UInt32 fn)
+		{
+			char hx[3 * 32 + 8];
+			Line("function %08X:", (unsigned)fn);
+			for(int row = 0; row < 8; ++row)
+			{
+				Hex(fn + row * 32, 32, hx, sizeof(hx));
+				Line("  +%03X: %s", row * 32, hx);
+			}
+			// chamadas dentro dos primeiros 400 bytes (heuristica: E8 rel32 e FF 15 [imm32])
+			int shown = 0;
+			__try
+			{
+				for(UInt32 p = fn; p < fn + 400 && shown < 14; ++p)
+				{
+					const UInt8 * c = (const UInt8 *)p;
+					if(c[0] == 0xE8)
+					{
+						const UInt32 t = p + 5 + *(const INT32 *)(p + 1);
+						if(t >= 0x00401000 && t < 0x0106B000) { Line("  +%03X call %08X", (unsigned)(p - fn), (unsigned)t); ++shown; }
+					}
+					else if(c[0] == 0xFF && c[1] == 0x15)
+					{
+						Line("  +%03X call [%08X] (import/ponteiro)", (unsigned)(p - fn), (unsigned)*(const UInt32 *)(p + 2)); ++shown;
+					}
+				}
+			}
+			__except(EXCEPTION_EXECUTE_HANDLER) { }
+		}
+		static void Callers(UInt32 fn)
+		{
+			int found = 0;
+			for(int i = 0; i < g_nsec && found < 10; ++i)
+			{
+				const Sec & s = g_sec[i];
+				if(!Exec(s)) continue;
+				__try
+				{
+					for(DWORD o = 0; o + 5 <= s.size && found < 10; ++o)
+					{
+						if(s.b[o] != 0xE8) continue;
+						const UInt32 p = (UInt32)(s.b + o);
+						if(p + 5 + *(const INT32 *)(p + 1) == fn) { ++found; Line("  caller of %08X at %08X (function start %08X)", (unsigned)fn, (unsigned)p, (unsigned)FuncStart(p)); }
+					}
+				}
+				__except(EXCEPTION_EXECUTE_HANDLER) { }
+			}
+			if(!found) Line("  callers of %08X: none found (called through a pointer/vtable?)", (unsigned)fn);
+		}
+
+		// ---- desvio so de registo (nao altera argumentos nem retorno) ----
+		static UInt32 g_tramp[2] = { 0, 0 };
+		static int g_traceN[2] = { 0, 0 };
+		static bool Ascii(UInt32 p, char * out, int cap)
+		{
+			out[0] = 0;
+			if(p < 0x10000) return false;
+			__try
+			{
+				const UInt8 * c = (const UInt8 *)p; int w = 0;
+				while(w < cap - 1 && c[w] >= 32 && c[w] < 127) { out[w] = (char)c[w]; ++w; }
+				out[w] = 0;
+				return w >= 3;
+			}
+			__except(EXCEPTION_EXECUTE_HANDLER) { out[0] = 0; return false; }
+		}
+		static void Describe(UInt32 v, char * out, int cap)
+		{
+			char t[100];
+			if(Ascii(v, t, sizeof(t))) { sprintf_s(out, cap, "%08X \"%s\"", (unsigned)v, t); return; }
+			UInt32 d = 0;
+			__try { d = (v >= 0x10000) ? *(const UInt32 *)v : 0; } __except(EXCEPTION_EXECUTE_HANDLER) { d = 0; }
+			if(d && Ascii(d, t, sizeof(t))) { sprintf_s(out, cap, "%08X -> \"%s\"", (unsigned)v, t); return; }
+			sprintf_s(out, cap, "%08X", (unsigned)v);
+		}
+		static void __cdecl TraceLog(int id, UInt32 ecx, UInt32 sp)
+		{
+			if(g_traceN[id] >= 70) return;
+			++g_traceN[id];
+			__try
+			{
+				char d0[130], d1[130], d2[130], d3[130], d4[130];
+				const UInt32 * a = (const UInt32 *)sp;
+				Describe(ecx, d0, sizeof(d0)); Describe(a[1], d1, sizeof(d1)); Describe(a[2], d2, sizeof(d2)); Describe(a[3], d3, sizeof(d3)); Describe(a[4], d4, sizeof(d4));
+				_MESSAGE("behavior-trace: %s #%d | return %08X | ecx %s | arg1 %s | arg2 %s | arg3 %s | arg4 %s | thread %lu",
+						 id == 0 ? "004333E0" : "0055ED60", g_traceN[id], (unsigned)a[0], d0, d1, d2, d3, d4, (unsigned long)GetCurrentThreadId());
+			}
+			__except(EXCEPTION_EXECUTE_HANDLER) { }
+		}
+		static __declspec(naked) void Stub0()
+		{
+			__asm {
+				pushad
+				pushfd
+				lea eax, [esp + 36]
+				push eax
+				mov eax, [esp + 32]
+				push eax
+				push 0
+				call TraceLog
+				add esp, 12
+				popfd
+				popad
+				jmp dword ptr [g_tramp]
+			}
+		}
+		static __declspec(naked) void Stub1()
+		{
+			__asm {
+				pushad
+				pushfd
+				lea eax, [esp + 36]
+				push eax
+				mov eax, [esp + 32]
+				push eax
+				push 1
+				call TraceLog
+				add esp, 12
+				popfd
+				popad
+				jmp dword ptr [g_tramp + 4]
+			}
+		}
+		static bool Detour(UInt32 fn, void * stub, int idx)
+		{
+			__try
+			{
+				const UInt8 * c = (const UInt8 *)fn;
+				if(!(c[0] == 0x81 && c[1] == 0xEC)) { _MESSAGE("behavior-trace: %08X does not start with 'sub esp, imm32' - not installed", (unsigned)fn); return false; }
+				UInt8 * t = (UInt8 *)VirtualAlloc(NULL, 32, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+				if(!t) { _MESSAGE("behavior-trace: could not allocate memory - not installed"); return false; }
+				memcpy(t, c, 6);
+				t[6] = 0xE9; *(INT32 *)(t + 7) = (INT32)((fn + 6) - ((UInt32)t + 11));
+				g_tramp[idx] = (UInt32)t;
+				DWORD old = 0;
+				if(!VirtualProtect((void *)fn, 8, PAGE_EXECUTE_READWRITE, &old)) { _MESSAGE("behavior-trace: could not unprotect %08X - not installed", (unsigned)fn); return false; }
+				UInt8 * w = (UInt8 *)fn;
+				w[1] = 0x90 /* o 6.o byte vira nop; o salto ocupa os 5 primeiros */;
+				w[0] = 0xE9; *(INT32 *)(w + 1) = (INT32)((UInt32)stub - (fn + 5));
+				w[5] = 0x90;
+				VirtualProtect((void *)fn, 8, old, &old);
+				FlushInstructionCache(GetCurrentProcess(), (void *)fn, 8);
+				_MESSAGE("behavior-trace: installed on %08X (copy at %08X)", (unsigned)fn, (unsigned)t);
+				return true;
+			}
+			__except(EXCEPTION_EXECUTE_HANDLER) { _MESSAGE("behavior-trace: exception while installing on %08X", (unsigned)fn); return false; }
+		}
+		static void InstallTrace()
+		{
+			Detour(0x004333E0, (void *)Stub0, 0);
+			Detour(0x0055ED60, (void *)Stub1, 1);
+		}
+
 		static void Run()
 		{
 			__try
@@ -6493,6 +6669,10 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 												"hkbBehaviorGraphStringData", "hkbVariableValueSet", "BShkbAnimationGraph", "BSAnimationGraphManager", "BSAnimationGraphManagerHolder",
 												"hkbWorld", "hkbClipGenerator", "hkbBlenderGenerator", "BSBehaviorGraph", "hkbSceneModifier" };
 			for(int i = 0; i < (int)(sizeof(cls) / sizeof(cls[0])); ++i) Rtti(cls[i]);
+			WholeString("behavior", 8); WholeString("Behavior", 8); WholeString("_master", 6); WholeString("master", 4); WholeString("%s.hkx", 4); WholeString("hkx", 8);
+			DumpFunction(0x004333E0); Callers(0x004333E0);
+			DumpFunction(0x0055ED60); Callers(0x0055ED60);
+			DumpFunction(0x01023580);
 			Line("end (%d lines)", g_lines);
 		}
 		static DWORD WINAPI Thread(LPVOID)
@@ -7625,6 +7805,7 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 				KhaosHost::SetIniPath(g_iniPath);
 				LoadConfig();
 				NordicSettings::Refresh();
+				if(g_cfg.behaviorTrace) BhvScan::InstallTrace();
 				if(g_cfg.behaviorScan) { HANDLE bh = CreateThread(NULL, 0, BhvScan::Thread, NULL, 0, NULL); if(bh) CloseHandle(bh); }
 				
 				{
