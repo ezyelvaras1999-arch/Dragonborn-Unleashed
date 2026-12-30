@@ -291,6 +291,15 @@ namespace KhaosHost
 		return l == 1 ? cPt : (l == 2 ? cEs : cEn);
 	}
 
+	inline const char * const * ChoicesSoftSelect()
+	{
+		static const char * cEn[] = { "Intent (cone)", "Circle (nearest)", "Mixed" };
+		static const char * cPt[] = { "Intencao (cone)", "Circulo (mais perto)", "Misto" };
+		static const char * cEs[] = { "Intencion (cono)", "Circulo (mas cerca)", "Mixto" };
+		const int l = Lang();
+		return l == 1 ? cPt : (l == 2 ? cEs : cEn);
+	}
+
 	inline const char * const * ChoicesMotor()
 	{
 		static const char * cEn[] = { "Hook", "Old thread" };
@@ -371,6 +380,7 @@ inline const std::vector<MenuItem> & Items()
     add({ 0, kChoice, Tr("Language", "Idioma", "Idioma"), "DragonbornUnleashed", "Language", 0, 2, 1, 0, nullptr, ChoicesLanguage(), 3, kActNone }, 0);
     add({ 0, kChoice, Tr("Profile", "Perfil", "Perfil"), "DragonbornUnleashed", "FreeCamEnabled", 0, 1, 1, 1, nullptr, profiles, 2, kActNone }, 0);
     add({ 0, kChoice, Tr("Lock and camera engine", "Motor do lock e da camara", "Motor del lock y la camara"), "DragonbornUnleashed", "CameraMotor", 0, 1, 1, 0, nullptr, ChoicesMotor(), 2, kActNone }, 0);
+    add({ 0, kChoice, Tr("Soft target selection", "Escolha do soft target", "Seleccion del soft target"), "DragonbornUnleashed", "SoftSelect", 0, 2, 1, 2, nullptr, ChoicesSoftSelect(), 3, kActNone }, 0);
     add({ 0, kToggle, Tr("AutoAim (FreeCam)", "AutoAim (FreeCam)", "AutoAim (FreeCam)"), "DragonbornUnleashed", "AutoAimEnabled", 0, 1, 1, 1, nullptr, nullptr, 0, kActNone }, 0);
     add({ 0, kBind, Tr("Lock key", "Tecla do lock", "Tecla del lock"), "DragonbornUnleashed", "LockKey", 0, 33280, 1, 33, nullptr, nullptr, 0, kActNone }, 1);
     add({ 0, kBind, Tr("Switch target key", "Tecla de trocar alvo", "Tecla de cambiar objetivo"), "DragonbornUnleashed", "LockSwitchKey", 0, 33280, 1, 258, nullptr, nullptr, 0, kActNone }, 1);
@@ -417,6 +427,7 @@ inline const std::vector<MenuItem> & Items()
     add({ 1, kFloat, Tr("Arrow range (x vanilla)", "Alcance da flecha (x vanilla)", "Alcance de la flecha (x vanilla)"), "DragonbornUnleashed", "ArrowRangeMult", 0.5000f, 4.0000f, 0.1000f, 1.0000f, "x%.1f", nullptr, 0, kActNone }, 2);
     add({ 1, kToggle, Tr("Smooth moving target", "Alvo em movimento suave", "Objetivo en movimiento suave"), "DragonbornUnleashed", "AimSmoothTarget", 0, 1, 1, 1, nullptr, nullptr, 0, kActNone }, 2);
     add({ 1, kFloat, Tr("Bow camera acceleration (0 = off)", "Aceleracao da camera com arco (0 = livre)", "Aceleracion de la camara con arco (0 = libre)"), "DragonbornUnleashed", "LockBowAccel", 0.0000f, 3000.0000f, 50.0000f, 900.0000f, "%.0f deg/s2", nullptr, 0, kActNone }, 2);
+    add({ 1, kFloat, Tr("Bow follow stiffness (0 = old)", "Rigidez do seguimento com arco (0 = antigo)", "Rigidez del seguimiento con arco (0 = antiguo)"), "DragonbornUnleashed", "LockBowFollow", 0.0000f, 40.0000f, 1.0000f, 18.0000f, "%.0f", nullptr, 0, kActNone }, 2);
     add({ 1, kFloat, Tr("Bow lock range multiplier", "Multiplicador do alcance do lock com arco", "Multiplicador del alcance del lock con arco"), "DragonbornUnleashed", "LockBowRangeMult", 1.0000f, 4.0000f, 0.1000f, 2.0000f, "%.1f", nullptr, 0, kActNone }, 2);
     add({ 1, kInt, Tr("Draw snap duration", "Duracao do encaixe ao puxar", "Duracion del encaje al tensar"), "DragonbornUnleashed", "LockBowSnapMs", 0, 600, 25, 250, "%d ms", nullptr, 0, kActNone }, 2);
     add({ 1, kFloat, Tr("Draw snap speed", "Velocidade do encaixe ao puxar", "Velocidad del encaje al tensar"), "DragonbornUnleashed", "LockBowSnapSpeed", 20.0000f, 720.0000f, 10.0000f, 120.0000f, "%.0f deg/s", nullptr, 0, kActNone }, 2);

@@ -39,3 +39,8 @@ No KHA-OS, carrega numa ação de tecla (por exemplo "Tecla do lock") e prime a 
 - A previsao de mira usa a velocidade real da flecha.
 - `AimSmoothTarget=1`: a posicao do alvo e extrapolada entre frames e a velocidade e medida pelo tempo real, filtrada (~100 ms).
 - `LockBowAccel=900`: com o arco puxado limita a variacao da velocidade do corpo/camera (graus/s2). O log mostra `bowsmooth:` (velocidade do corpo, velocidade do alvo, erro) a cada 100 ms.
+
+## Soft target e arco (zip E)
+
+- `SoftSelect` (primeira aba do KHA-OS): 0 intencao (cone), 1 circulo (o mais perto, 360 graus), 2 misto (omissao: o mais perto, com preferencia ligeira pelo lado da intencao). Substitui o antigo `Shape`.
+- `LockBowFollow=18`: com o arco puxado o corpo segue o alvo com um seguidor criticamente amortecido (velocidade continua), para nao tremer com alvos que se movem na lateral. 0 = comportamento do zip D.

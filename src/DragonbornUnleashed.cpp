@@ -205,6 +205,8 @@ namespace
 		int		lockArrowTilt;		// v0.25.0: 1 = com o lock e um arco, a flecha sai mais reta (INI f1P/f3PArrowTiltUpAngle), reposto ao largar
 		int		beamRail;			// v0.25.0: 1 = em cima da viga o movimento lateral e removido (trilho) e o jogador e puxado ao centro
 		int		beamEnd;			// v0.26.2: 1 = no fim da viga o movimento abranda e para (soltar e premir outra vez deixa-te cair)
+		int		softSelect;			// v0.36.0: escolha do soft target: 0 = intencao (cone), 1 = circulo (o mais perto), 2 = misto (circulo + preferencia pela intencao)
+		float	lockBowFollow;		// v0.36.0: frequencia (rad/s) do seguidor criticamente amortecido do corpo com o arco puxado (0 = antigo)
 		float	arrowSpeedMult;		// v0.35.0: multiplicador da velocidade das flechas/virotes (1 = vanilla)
 		float	arrowRangeMult;		// v0.35.0: multiplicador do alcance das flechas/virotes (1 = vanilla)
 		int		aimSmoothTarget;	// v0.35.0: 1 = posicao do alvo extrapolada entre frames + velocidade filtrada por tempo real
@@ -413,6 +415,8 @@ namespace
 		{ "LockBowSnapSmooth",		'f', &g_cfg.lockBowSnapSmooth,	40.0f },
 		{ "LockBowSmooth",			'f', &g_cfg.lockBowSmooth,		120.0f },
 		{ "LockBowSpeed",			'f', &g_cfg.lockBowSpeed,		1432.0f },
+		{ "SoftSelect",			'i', &g_cfg.softSelect,		2.0f },
+		{ "LockBowFollow",			'f', &g_cfg.lockBowFollow,		18.0f },
 		{ "ArrowSpeedMult",		'f', &g_cfg.arrowSpeedMult,	1.0f },
 		{ "ArrowRangeMult",		'f', &g_cfg.arrowRangeMult,	1.0f },
 		{ "AimSmoothTarget",		'i', &g_cfg.aimSmoothTarget,	1.0f },
@@ -600,6 +604,7 @@ namespace
 		if(g_numShiftKeys == 0) { g_shiftKeys[0] = 42; g_shiftKeys[1] = 54; g_numShiftKeys = 2; }	// Shift esquerdo e direito
 		g_cfg.verticalMode &= 1;
 		if(g_cfg.cameraMotor < 0 || g_cfg.cameraMotor > 1) g_cfg.cameraMotor = 0;
+		if(g_cfg.softSelect < 0 || g_cfg.softSelect > 2) g_cfg.softSelect = 2;
 		if(g_cfg.lockRange < 300.0f)		g_cfg.lockRange = 300.0f;
 		if(g_cfg.lockAcquireDeg < 2.0f)		g_cfg.lockAcquireDeg = 2.0f;
 		if(g_cfg.lockAcquireDeg > 90.0f)	g_cfg.lockAcquireDeg = 90.0f;
@@ -783,9 +788,9 @@ namespace
 		}
 		s_cfgLoaded = true;
 
-		_MESSAGE("config (%s%s): enabled=%d logOnly=%d shape=%s range=%.0f cone=%.0f turn=%.0f smooth=%.1f update=%dms tap=%d hold=%d retarget=%dms holdMs=%d combat=%d lock=%d lockKey=%d cameraMotor=%d hostileList=%d return=%d vertical=%d switchMargin=%.0f tapKeys=%d holdKeys=%d lang=%d",
+		_MESSAGE("config (%s%s): enabled=%d logOnly=%d select=%s range=%.0f cone=%.0f turn=%.0f smooth=%.1f update=%dms tap=%d hold=%d retarget=%dms holdMs=%d combat=%d lock=%d lockKey=%d cameraMotor=%d hostileList=%d return=%d vertical=%d switchMargin=%.0f tapKeys=%d holdKeys=%d lang=%d",
 				 found ? "ini: " : "NO ini found, defaults; looked for: ", g_iniPath[0] ? g_iniPath : PLUGIN_INI_NAME,
-				 g_cfg.enabled, g_cfg.logOnly, g_cfg.shape ? "circle" : "cone", g_cfg.range, g_cfg.coneDeg,
+				 g_cfg.enabled, g_cfg.logOnly, g_cfg.softSelect == 0 ? "intent-cone" : (g_cfg.softSelect == 1 ? "circle" : "mixed"), g_cfg.range, g_cfg.coneDeg,
 				 g_cfg.turnSpeedDeg, g_cfg.smoothing, g_cfg.updateMs, g_cfg.tapAssist, g_cfg.holdMode,
 				 g_cfg.retargetMs, g_cfg.holdMs, g_cfg.requireCombat, g_cfg.lockEnabled, g_cfg.lockKey, g_cfg.cameraMotor,
 				 g_cfg.useHostileList, g_cfg.returnToHeading, g_cfg.verticalMode, g_cfg.switchMargin,
@@ -1288,7 +1293,10 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 		float halfCone		= (g_cfg.coneDeg * 0.5f) * kPi / 180.0f;
 		// Motor Hook + FreeCam: o alvo escolhe-se pela INTENCAO (camara + direcao das teclas ou do analogico), nao pela frente do corpo.
 		const bool hookSoftTarget = g_cfg.cameraMotor == 0 && InFreeCam() && !g_forceCircle;
-		const bool  cone		= ((g_cfg.shape == 0) || hookSoftTarget) && !g_forceCircle;
+		// v0.36.0: SoftSelect 0 = intencao (cone), 1 = circulo (o mais perto, em qualquer direcao), 2 = misto (circulo com preferencia pela intencao)
+		const int   softSel		= (g_cfg.softSelect < 0 || g_cfg.softSelect > 2) ? 2 : g_cfg.softSelect;
+		const bool  cone		= (softSel == 0) && !g_forceCircle;
+		const bool  mixed		= (softSel == 2) && !g_forceCircle;
 		if(hookSoftTarget)
 		{
 			float co[3], cd[3];
@@ -1407,6 +1415,10 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 					score = off / (halfCone > 0.001f ? halfCone : 0.001f) + 0.6f * (nd / (g_cfg.range > 1.0f ? g_cfg.range : 1.0f));
 				else
 					score = nd * (1.0f + off / (kPi * 0.5f));
+			}
+			else if(mixed)
+			{
+				score = nd / (g_cfg.range > 1.0f ? g_cfg.range : 1.0f) + 0.35f * (off / kPi);		// misto: o mais perto, com preferencia ligeira pelo lado da intencao
 			}
 			else
 			{
@@ -6666,6 +6678,19 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 						float wyb = g_targetYaw; float ob[3], db[3];
 						if(CameraRay(player, ob, db)) wyb = atan2f(g_aimX - ob[0], g_aimY - ob[1]);
 						stepYaw = StepToward(yawNow, wyb, true, dt, maxRad, g_cfg.smoothing);
+						{
+							// v0.36.0: seguidor criticamente amortecido (aceleracao = w2*erro - 2w*velocidade): a velocidade e continua, por isso a mira nao treme
+							// quando o alvo se move na lateral e a animacao dele da passos irregulares.
+							static float s_fr = 0.0f;
+							if(bowDrawing && g_cfg.lockBowFollow > 0.0f)
+							{
+								const float w = g_cfg.lockBowFollow, d2 = dt > 0.02f ? 0.02f : dt;
+								s_fr += (w * w * WrapPi(wyb - yawNow) - 2.0f * w * s_fr) * d2;
+								if(s_fr > maxRad) s_fr = maxRad; if(s_fr < -maxRad) s_fr = -maxRad;
+								stepYaw = s_fr * dt;
+							}
+							else s_fr = 0.0f;
+						}
 						{
 							static float s_bowRate = 0.0f; static DWORD s_bsL = 0; static int s_bsN = 0;
 							stepYaw = AccelLimit(s_bowRate, stepYaw, dt, (bowDrawing && g_cfg.lockBowAccel > 0.0f) ? g_cfg.lockBowAccel * kPi / 180.0f : 0.0f);
