@@ -205,6 +205,10 @@ namespace
 		int		lockArrowTilt;		// v0.25.0: 1 = com o lock e um arco, a flecha sai mais reta (INI f1P/f3PArrowTiltUpAngle), reposto ao largar
 		int		beamRail;			// v0.25.0: 1 = em cima da viga o movimento lateral e removido (trilho) e o jogador e puxado ao centro
 		int		beamEnd;			// v0.26.2: 1 = no fim da viga o movimento abranda e para (soltar e premir outra vez deixa-te cair)
+		float	arrowSpeedMult;		// v0.35.0: multiplicador da velocidade das flechas/virotes (1 = vanilla)
+		float	arrowRangeMult;		// v0.35.0: multiplicador do alcance das flechas/virotes (1 = vanilla)
+		int		aimSmoothTarget;	// v0.35.0: 1 = posicao do alvo extrapolada entre frames + velocidade filtrada por tempo real
+		float	lockBowAccel;		// v0.35.0: graus/s2 maximos de variacao da velocidade do corpo/camera com o arco puxado (0 = sem limite)
 		float	lockBowRangeMult;	// v0.34.0: com arco o lock so larga a (alcance x 1,25 x isto)
 		int		lockBowSnapMs;		// v0.34.0: duracao do "encaixe" ao comecar a puxar o arco
 		float	lockBowSnapSpeed;	// v0.34.0: graus/s maximos durante o encaixe
@@ -409,6 +413,10 @@ namespace
 		{ "LockBowSnapSmooth",		'f', &g_cfg.lockBowSnapSmooth,	40.0f },
 		{ "LockBowSmooth",			'f', &g_cfg.lockBowSmooth,		120.0f },
 		{ "LockBowSpeed",			'f', &g_cfg.lockBowSpeed,		1432.0f },
+		{ "ArrowSpeedMult",		'f', &g_cfg.arrowSpeedMult,	1.0f },
+		{ "ArrowRangeMult",		'f', &g_cfg.arrowRangeMult,	1.0f },
+		{ "AimSmoothTarget",		'i', &g_cfg.aimSmoothTarget,	1.0f },
+		{ "LockBowAccel",			'f', &g_cfg.lockBowAccel,		900.0f },
 		{ "ArrowGravityZero",		'i', &g_cfg.arrowGravityZero,	1.0f },
 		{ "AimGroundMargin",		'f', &g_cfg.aimGroundMargin,	20.0f },
 		{ "BeamCamSteer",			'i', &g_cfg.beamCamSteer,		0.0f },
@@ -1502,6 +1510,18 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 		QueryPerformanceCounter(&t);
 		return f.QuadPart ? (double)t.QuadPart / (double)f.QuadPart : 0.0;
 	}
+	// v0.35.0: limita a variacao da velocidade angular (rad/s2). 'rate' guarda a velocidade actual; accel <= 0 = sem limite (so acompanha).
+	float AccelLimit(float & rate, float step, float dt, float accel)
+	{
+		if(dt < 0.0001f) return step;
+		const float want = step / dt;
+		if(accel <= 0.0f) { rate = want; return step; }
+		float d = want - rate; const float m = accel * dt;
+		if(d > m) d = m; if(d < -m) d = -m;
+		rate += d;
+		return rate * dt;
+	}
+
 	float StepToward(float cur, float target, bool wrap, float dt, float maxSpeedRad, float smooth)
 	{
 		const float delta = wrap ? WrapPi(target - cur) : (target - cur);
@@ -2581,33 +2601,42 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 	// v0.34.0: flechas / virotes sem gravidade (voo recto). A gravidade e a velocidade sao campos do registo do projetil (BGSProjectile).
 	// Offsets fixos do jogo (LE 1.9.32): TESAmmo + 0x8C = projetil; BGSProjectile + 0x48 = dados (+4 gravidade, +8 velocidade, +C alcance).
 	// Aplica-se a municao equipada (a primeira vez que e vista) e e reposta se a opcao for desligada.
-	struct ArrowRec { UInt8 * pr; float grav0; };
+	struct ArrowRec { UInt8 * pr; float grav0, speed0, range0; };
 	ArrowRec		g_arrowRecs[8] = {};
 	volatile LONG	g_arrowTuned = 0;
-	float			g_arrowSpeedRec = 0.0f, g_arrowGravRec = 0.0f;
+	float			g_arrowSpeedRec = 0.0f, g_arrowGravRec = 0.0f, g_arrowSpeedCur = 0.0f;
 	inline float ProjGravityNow() { return g_arrowTuned ? 0.0f : g_cfg.projectileGravity; }
 	void ArrowTune(TESForm * f)
 	{
+		static int s_fail = 0;
 		__try
 		{
-			if(!f || f->formType != kFormType_Ammo) return;
+			if(!f || f->formType != kFormType_Ammo) { if(s_fail < 5) { ++s_fail; _MESSAGE("arrow: the equipped item is not ammo (formType %d)", f ? (int)f->formType : -1); } return; }
 			UInt8 * pr = *(UInt8 **)((UInt8 *)f + 0x8C);
-			if(!pr || ((TESForm *)pr)->formType != 0x3F) return;
+			if(!pr || ((TESForm *)pr)->formType != 0x32) { if(s_fail < 5) { ++s_fail; _MESSAGE("arrow: ammo %08X has no valid projectile record (pointer %p, formType %d)", (unsigned)f->formID, pr, pr ? (int)((TESForm *)pr)->formType : -1); } return; }
 			float * grav = (float *)(pr + 0x48 + 4);
-			const float speed = *(float *)(pr + 0x48 + 8);
+			float * spd = (float *)(pr + 0x48 + 8);
+			float * rng = (float *)(pr + 0x48 + 12);
 			int i = 0; for(; i < 8; ++i) if(g_arrowRecs[i].pr == pr) break;
 			if(i == 8)
 			{
 				for(i = 0; i < 8; ++i) if(!g_arrowRecs[i].pr) break;
 				if(i == 8) return;
-				g_arrowRecs[i].pr = pr; g_arrowRecs[i].grav0 = *grav;
-				_MESSAGE("arrow: ammo %08X projectile %08X | gravity %.3f speed %.0f range %.0f%s", (unsigned)f->formID, (unsigned)((TESForm *)pr)->formID, *grav, speed, *(float *)(pr + 0x48 + 12), g_cfg.arrowGravityZero ? " -> gravity set to 0" : "");
+				g_arrowRecs[i].pr = pr; g_arrowRecs[i].grav0 = *grav; g_arrowRecs[i].speed0 = *spd; g_arrowRecs[i].range0 = *rng;
+				_MESSAGE("arrow: ammo %08X projectile %08X | game values: gravity %.3f speed %.0f range %.0f | now: gravity %s, speed x%.2f, range x%.2f", (unsigned)f->formID, (unsigned)((TESForm *)pr)->formID,
+						 *grav, *spd, *rng, g_cfg.arrowGravityZero ? "0" : "game", g_cfg.arrowSpeedMult, g_cfg.arrowRangeMult);
 			}
-			g_arrowSpeedRec = speed; g_arrowGravRec = g_arrowRecs[i].grav0;
+			g_arrowGravRec = g_arrowRecs[i].grav0;
+			g_arrowSpeedRec = g_arrowRecs[i].speed0;
+			const float sm = (g_cfg.arrowSpeedMult > 0.1f && g_cfg.arrowSpeedMult < 20.0f) ? g_cfg.arrowSpeedMult : 1.0f;
+			const float rm = (g_cfg.arrowRangeMult > 0.1f && g_cfg.arrowRangeMult < 20.0f) ? g_cfg.arrowRangeMult : 1.0f;
+			*spd = g_arrowRecs[i].speed0 * sm;
+			*rng = g_arrowRecs[i].range0 * rm;
+			g_arrowSpeedCur = *spd;
 			if(g_cfg.arrowGravityZero) { *grav = 0.0f; g_arrowTuned = 1; }
 			else { *grav = g_arrowRecs[i].grav0; g_arrowTuned = 0; }
 		}
-		__except(EXCEPTION_EXECUTE_HANDLER) { }
+		__except(EXCEPTION_EXECUTE_HANDLER) { if(s_fail < 5) { ++s_fail; _MESSAGE("arrow: reading/writing the projectile record failed (exception)"); } }
 	}
 
 	// v0.18.2: ha flechas / virotes equipados? (so conta como "nao" se o inventario foi lido e nao tem municao equipada)
@@ -2701,7 +2730,7 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 	float ProjectileSpeedNow(PlayerCharacter * player)
 	{
 		float sp = 0.0f;
-		if(BowEquipped(player)) sp = g_cfg.projectileSpeed;
+		if(BowEquipped(player)) sp = (g_arrowSpeedCur > 300.0f) ? g_arrowSpeedCur : g_cfg.projectileSpeed;		// v0.35.0: velocidade real da flecha (registo do jogo x multiplicador)
 		else
 		{
 			if(g_cfg.useFormSpeed) sp = SpellSpeedFromData(player);
@@ -5095,7 +5124,43 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 		}
 
 		// 3) velocidade do alvo (a cada 100 ms, suavizada)
-		if(!g_lockPrevTick)
+		// v0.35.0: com AimSmoothTarget a velocidade mede-se so quando a posicao MUDA (1x por frame), pelo tempo real entre mudancas e
+		// com filtro de tempo (~100 ms); a posicao usada na mira e extrapolada entre frames. Assim o ponto de mira anda de forma continua.
+		float exT = 0.0f;
+		if(g_cfg.aimSmoothTarget)
+		{
+			static double s_tChg = 0.0, s_tDec = 0.0; static float s_pChg[3] = { 0, 0, 0 }; static UInt32 s_vid = 0;
+			const double q = QpcSec();
+			if(!g_lockPrevTick || s_vid != a->formID)
+			{
+				s_pChg[0] = pos.x; s_pChg[1] = pos.y; s_pChg[2] = pos.z; s_tChg = q; s_tDec = q; s_vid = a->formID; g_lockPrevTick = now;
+				g_lockVel[0] = g_lockVel[1] = g_lockVel[2] = 0.0f;
+			}
+			else
+			{
+				const float mx = pos.x - s_pChg[0], my = pos.y - s_pChg[1], mz = pos.z - s_pChg[2];
+				if(mx * mx + my * my + mz * mz > 0.0001f)
+				{
+					const double dtc = q - s_tChg;
+					if(dtc >= 0.004 && dtc <= 0.25)
+					{
+						float nv[3] = { (float)(mx / dtc), (float)(my / dtc), (float)(mz / dtc) };
+						if(sqrtf(nv[0] * nv[0] + nv[1] * nv[1] + nv[2] * nv[2]) > 4000.0f) nv[0] = nv[1] = nv[2] = 0.0f;
+						const float al = 1.0f - expf(-(float)dtc / 0.10f);
+						for(int k = 0; k < 3; ++k) g_lockVel[k] += (nv[k] - g_lockVel[k]) * al;
+					}
+					s_pChg[0] = pos.x; s_pChg[1] = pos.y; s_pChg[2] = pos.z; s_tChg = q;
+				}
+				else if(q - s_tChg > 0.3)
+				{
+					const float k = expf(-(float)(q - s_tDec) / 0.15f);		// parado: a velocidade desvanece-se
+					for(int j = 0; j < 3; ++j) g_lockVel[j] *= k;
+				}
+			}
+			s_tDec = q;
+			exT = (float)(q - s_tChg); if(exT < 0.0f) exT = 0.0f; if(exT > 0.06f) exT = 0.06f;
+		}
+		else if(!g_lockPrevTick)
 		{
 			g_lockPrev[0] = pos.x; g_lockPrev[1] = pos.y; g_lockPrev[2] = pos.z;
 			g_lockPrevTick = now;
@@ -5112,6 +5177,7 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 
 		// 4) ponto de mira e previsao do disparo
 		float ax = pos.x + g_lockOff[0], ay = pos.y + g_lockOff[1], az = pos.z + g_lockOff[2];
+		if(exT > 0.0f) { ax += g_lockVel[0] * exT; ay += g_lockVel[1] * exT; az += g_lockVel[2] * exT * 0.5f; }		// v0.35.0
 		if(g_cfg.lockLatencyComp)
 		{
 			// v0.25.1: a camera e lida com cerca de um frame de atraso; adianta-se o ponto pela velocidade do alvo x 1,5 frames (max 120 ms)
@@ -6413,7 +6479,7 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 			static bool s_prevRaw = false; static DWORD s_tailUntil = 0;
 			static DWORD s_drawT0 = 0;
 			if(bowRaw && !s_prevRaw) s_drawT0 = now;
-			if(!bowRaw && s_prevRaw) _MESSAGE("shot: draw held %lu ms | arrow speed %.0f, original gravity %.3f, gravity %s | aim error at release: yaw %.2f deg pitch %.2f deg", (unsigned long)(now - s_drawT0), g_arrowSpeedRec, g_arrowGravRec, g_arrowTuned ? "0" : "game", g_ctrErrYaw * 57.2958f, g_ctrErrPitch * 57.2958f);
+			if(!bowRaw && s_prevRaw) _MESSAGE("shot: draw held %lu ms | arrow speed (game %.0f, now %.0f), original gravity %.3f, gravity %s | target speed %.0f u/s | aim error at release: yaw %.2f deg pitch %.2f deg", (unsigned long)(now - s_drawT0), g_arrowSpeedRec, g_arrowSpeedCur, g_arrowGravRec, g_arrowTuned ? "0" : "game", sqrtf(g_lockVel[0] * g_lockVel[0] + g_lockVel[1] * g_lockVel[1]), g_ctrErrYaw * 57.2958f, g_ctrErrPitch * 57.2958f);
 			if(bowRaw) s_tailUntil = 0;
 			else if(s_prevRaw && g_lockOwn)
 			{
@@ -6600,6 +6666,15 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 						float wyb = g_targetYaw; float ob[3], db[3];
 						if(CameraRay(player, ob, db)) wyb = atan2f(g_aimX - ob[0], g_aimY - ob[1]);
 						stepYaw = StepToward(yawNow, wyb, true, dt, maxRad, g_cfg.smoothing);
+						{
+							static float s_bowRate = 0.0f; static DWORD s_bsL = 0; static int s_bsN = 0;
+							stepYaw = AccelLimit(s_bowRate, stepYaw, dt, (bowDrawing && g_cfg.lockBowAccel > 0.0f) ? g_cfg.lockBowAccel * kPi / 180.0f : 0.0f);
+							if(bowDrawing && s_bsN < 400 && (DWORD)(now - s_bsL) >= 100)
+							{
+								s_bsL = now; ++s_bsN;
+								_MESSAGE("bowsmooth: body rate %.1f deg/s | target speed %.0f u/s | aim error yaw %.2f deg", s_bowRate * 57.2958f, sqrtf(g_lockVel[0] * g_lockVel[0] + g_lockVel[1] * g_lockVel[1]), g_ctrErrYaw * 57.2958f);
+							}
+						}
 					}
 					else
 					{

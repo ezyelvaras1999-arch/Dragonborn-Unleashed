@@ -32,3 +32,10 @@ No KHA-OS, carrega numa ação de tecla (por exemplo "Tecla do lock") e prime a 
 - O lock nao larga a meio do puxao por distancia: `LockBowRangeMult` (por omissao 2.0).
 - `ArrowGravityZero=1`: flechas e virotes sem gravidade; o log regista (`arrow:` e `shot:`) a velocidade e o tempo de puxao de cada disparo para medir a potencia.
 - `AimGroundMargin=20`: a mira nunca fica abaixo dos pes do alvo.
+
+## Flechas e suavidade (zip D)
+
+- Corrigido o ajuste das flechas (o zip C procurava o registo do projetil com o tipo de formulario errado, por isso nunca atuava). Agora a gravidade vai a 0 e a velocidade/alcance usam `ArrowSpeedMult` / `ArrowRangeMult` (1.0 = vanilla; no KHA-OS). O log diz `arrow:` com os valores originais do jogo, ou o motivo se falhar.
+- A previsao de mira usa a velocidade real da flecha.
+- `AimSmoothTarget=1`: a posicao do alvo e extrapolada entre frames e a velocidade e medida pelo tempo real, filtrada (~100 ms).
+- `LockBowAccel=900`: com o arco puxado limita a variacao da velocidade do corpo/camera (graus/s2). O log mostra `bowsmooth:` (velocidade do corpo, velocidade do alvo, erro) a cada 100 ms.
