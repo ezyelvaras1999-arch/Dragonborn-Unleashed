@@ -10,6 +10,7 @@
 // ExtraHoldKeys) e idioma do menu (Language).
 // Licenca GPL-3.0. A base de compilacao e os enderecos vem do FreeClimb LE (GPL-3.0).
 
+#include <stdarg.h>
 #include "skse/PluginAPI.h"
 #include "skse/skse_version.h"
 #include "skse/GameRTTI.h"
@@ -208,6 +209,7 @@ namespace
 		int		dotAtAim;			// v0.37.0: 1 = o dot desenha-se no ponto de mira (com previsao) em vez de no corpo do alvo
 		float	aimTolerance;		// v0.37.0: graus: o ponto de mira so se mexe quando o desvio passa disto (ignora oscilacoes pequenas)
 		int		leadSmoothMs;		// v0.37.0: filtro (ms) do avanco da previsao (0 = sem filtro)
+		int		behaviorScan;		// v0.38.0: 1 = procura (so leitura) as funcoes/vtables do behavior no TESV.exe e escreve no log
 		int		softSelect;			// v0.36.0: escolha do soft target: 0 = intencao (cone), 1 = circulo (o mais perto), 2 = misto (circulo + preferencia pela intencao)
 		float	lockBowFollow;		// v0.36.0: frequencia (rad/s) do seguidor criticamente amortecido do corpo com o arco puxado (0 = antigo)
 		float	arrowSpeedMult;		// v0.35.0: multiplicador da velocidade das flechas/virotes (1 = vanilla)
@@ -421,6 +423,7 @@ namespace
 		{ "DotAtAim",				'i', &g_cfg.dotAtAim,			0.0f },
 		{ "AimTolerance",			'f', &g_cfg.aimTolerance,		1.0f },
 		{ "LeadSmoothMs",			'i', &g_cfg.leadSmoothMs,		250.0f },
+		{ "BehaviorScan",			'i', &g_cfg.behaviorScan,		1.0f },
 		{ "SoftSelect",			'i', &g_cfg.softSelect,		2.0f },
 		{ "LockBowFollow",			'f', &g_cfg.lockBowFollow,		18.0f },
 		{ "ArrowSpeedMult",		'f', &g_cfg.arrowSpeedMult,	1.0f },
@@ -6354,6 +6357,155 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 
 	void RepairRequest() { g_repairReq = 1; }
 
+	// ===== v0.38.0: zip G - procura (SO LEITURA) dos pontos do jogo que carregam/descrevem o behavior (Havok), para a injecao futura =====
+	// Nada e alterado no jogo: procura-se no TESV.exe (em memoria, ja descodificado) as strings, os pontos do codigo que as usam e as vtables (RTTI)
+	// das classes de behavior. O resultado vai para o log com o prefixo "behavior-scan:".
+	namespace BhvScan
+	{
+		struct Sec { UInt8 * b; DWORD size; DWORD ch; char name[9]; };
+		static Sec g_sec[24]; static int g_nsec = 0; static int g_lines = 0;
+		static const int kMaxLines = 260;
+
+		static void Line(const char * fmt, ...)
+		{
+			if(g_lines >= kMaxLines) return;
+			++g_lines;
+			char buf[400]; va_list ap; va_start(ap, fmt); _vsnprintf_s(buf, sizeof(buf), _TRUNCATE, fmt, ap); va_end(ap);
+			_MESSAGE("behavior-scan: %s", buf);
+		}
+		static bool Readable(const Sec & s) { return (s.ch & IMAGE_SCN_MEM_READ) != 0; }
+		static bool Exec(const Sec & s) { return (s.ch & IMAGE_SCN_MEM_EXECUTE) != 0; }
+
+		// todas as ocorrencias de 'n' bytes (ate 'maxHits') nas seccoes legiveis; devolve quantas
+		static int FindBytes(const UInt8 * pat, int n, UInt32 * out, int maxHits, bool onlyExec, bool onlyData, int step)
+		{
+			int hits = 0;
+			for(int i = 0; i < g_nsec && hits < maxHits; ++i)
+			{
+				const Sec & s = g_sec[i];
+				if(!Readable(s)) continue;
+				if(onlyExec && !Exec(s)) continue;
+				if(onlyData && Exec(s)) continue;
+				__try
+				{
+					for(DWORD o = 0; o + n <= s.size && hits < maxHits; o += (DWORD)step)
+					{
+						if(s.b[o] == pat[0] && memcmp(s.b + o, pat, n) == 0) out[hits++] = (UInt32)(s.b + o);
+					}
+				}
+				__except(EXCEPTION_EXECUTE_HANDLER) { }
+			}
+			return hits;
+		}
+		static UInt32 FuncStart(UInt32 p)
+		{
+			__try
+			{
+				for(UInt32 q = p; q > p - 6000 && q > 16; --q)
+				{
+					const UInt8 * c = (const UInt8 *)q;
+					if(c[-1] == 0xCC && c[0] != 0xCC && c[-2] == 0xCC) return q;			// bloco de enchimento int3 antes da funcao
+				}
+			}
+			__except(EXCEPTION_EXECUTE_HANDLER) { }
+			return 0;
+		}
+		static void Hex(UInt32 a, int n, char * out, int cap)
+		{
+			out[0] = 0; int w = 0;
+			__try { for(int i = 0; i < n && w + 4 < cap; ++i) w += sprintf_s(out + w, cap - w, "%02X ", ((const UInt8 *)a)[i]); }
+			__except(EXCEPTION_EXECUTE_HANDLER) { }
+		}
+
+		static void Strings(const char * label, const char * s, int maxStrHits, int maxXref)
+		{
+			UInt32 hits[12];
+			const int n = FindBytes((const UInt8 *)s, (int)strlen(s), hits, maxStrHits, false, true, 1);
+			Line("string \"%s\" (%s): %d hit(s)", s, label, n);
+			for(int i = 0; i < n; ++i)
+			{
+				char ctx[80] = ""; __try { const char * c = (const char *)hits[i]; int w = 0; for(int k = 0; k < 60 && c[k] >= 32 && c[k] < 127; ++k) ctx[w++] = c[k]; ctx[w] = 0; } __except(EXCEPTION_EXECUTE_HANDLER) { }
+				Line("  string at %08X: \"%s\"", (unsigned)hits[i], ctx);
+				UInt32 xr[8]; UInt8 pat[4]; memcpy(pat, &hits[i], 4);
+				const int nx = FindBytes(pat, 4, xr, maxXref, true, false, 1);
+				for(int k = 0; k < nx; ++k)
+				{
+					const UInt32 fs = FuncStart(xr[k]); char hx[100];
+					Hex(fs ? fs : xr[k], 20, hx, sizeof(hx));
+					Line("    used at %08X | function start %08X | bytes %s", (unsigned)xr[k], (unsigned)fs, hx);
+				}
+			}
+		}
+		static void Rtti(const char * cls)
+		{
+			char name[120]; sprintf_s(name, sizeof(name), ".?AV%s@@", cls);
+			UInt32 td[3]; const int n = FindBytes((const UInt8 *)name, (int)strlen(name) + 1, td, 3, false, true, 1);
+			if(!n) { Line("class %s: type descriptor not found", cls); return; }
+			const UInt32 tdesc = td[0] - 8;
+			UInt32 colHits[6]; UInt8 pat[4]; memcpy(pat, &tdesc, 4);
+			const int nc = FindBytes(pat, 4, colHits, 6, false, true, 1);
+			int printed = 0;
+			for(int i = 0; i < nc && printed < 4; ++i)
+			{
+				const UInt32 col = colHits[i] - 12; UInt32 sig = 1, off = 0;
+				__try { sig = *(UInt32 *)col; off = *(UInt32 *)(col + 4); } __except(EXCEPTION_EXECUTE_HANDLER) { continue; }
+				if(sig != 0) continue;
+				UInt32 vt[3]; UInt8 p2[4]; memcpy(p2, &col, 4);
+				const int nv = FindBytes(p2, 4, vt, 3, false, true, 4);
+				for(int k = 0; k < nv; ++k)
+				{
+					const UInt32 vtable = vt[k] + 4; UInt32 f[6] = { 0, 0, 0, 0, 0, 0 };
+					__try { for(int j = 0; j < 6; ++j) f[j] = ((UInt32 *)vtable)[j]; } __except(EXCEPTION_EXECUTE_HANDLER) { }
+					Line("class %s: type %08X | vtable %08X (offset in object %u) | slots %08X %08X %08X %08X %08X %08X", cls, (unsigned)tdesc, (unsigned)vtable, (unsigned)off,
+						 (unsigned)f[0], (unsigned)f[1], (unsigned)f[2], (unsigned)f[3], (unsigned)f[4], (unsigned)f[5]);
+					++printed;
+				}
+			}
+			if(!printed) Line("class %s: type %08X, vtable not found", cls, (unsigned)tdesc);
+		}
+		static void Run()
+		{
+			__try
+			{
+				UInt8 * base = (UInt8 *)GetModuleHandleA(NULL);
+				IMAGE_DOS_HEADER * dos = (IMAGE_DOS_HEADER *)base;
+				IMAGE_NT_HEADERS * nt = (IMAGE_NT_HEADERS *)(base + dos->e_lfanew);
+				IMAGE_SECTION_HEADER * sh = IMAGE_FIRST_SECTION(nt);
+				g_nsec = 0;
+				Line("start: image base %08X, %d sections", (unsigned)(UInt32)base, (int)nt->FileHeader.NumberOfSections);
+				for(int i = 0; i < nt->FileHeader.NumberOfSections && g_nsec < 24; ++i)
+				{
+					Sec & s = g_sec[g_nsec++];
+					s.b = base + sh[i].VirtualAddress; s.size = sh[i].Misc.VirtualSize; s.ch = sh[i].Characteristics;
+					memset(s.name, 0, 9); memcpy(s.name, sh[i].Name, 8);
+					Line("  section %-8s at %08X size %08X flags %08X", s.name, (unsigned)(UInt32)s.b, (unsigned)s.size, (unsigned)s.ch);
+				}
+			}
+			__except(EXCEPTION_EXECUTE_HANDLER) { Line("could not read the executable headers"); return; }
+
+			Strings("behavior file", "0_master", 6, 5);
+			Strings("behavior folder", "Behaviors", 6, 5);
+			Strings("havok version", "hk_2010", 3, 0);
+			Strings("havok packfile", ".hkx", 6, 4);
+			Strings("animation graph", "Animation Graph", 3, 3);
+
+			static const char * const cls[] = { "hkbBehaviorGraph", "hkbCharacter", "hkbCharacterData", "hkbStateMachine", "hkbBehaviorReferenceGenerator", "hkbBehaviorGraphData",
+												"hkbBehaviorGraphStringData", "hkbVariableValueSet", "BShkbAnimationGraph", "BSAnimationGraphManager", "BSAnimationGraphManagerHolder",
+												"hkbWorld", "hkbClipGenerator", "hkbBlenderGenerator", "BSBehaviorGraph", "hkbSceneModifier" };
+			for(int i = 0; i < (int)(sizeof(cls) / sizeof(cls[0])); ++i) Rtti(cls[i]);
+			Line("end (%d lines)", g_lines);
+		}
+		static DWORD WINAPI Thread(LPVOID)
+		{
+			Sleep(8000);								// o jogo ja acabou de carregar; nao disputa o arranque
+			SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+			const DWORD t0 = GetTickCount();
+			Run();
+			_MESSAGE("behavior-scan: done in %lu ms", (unsigned long)(GetTickCount() - t0));
+			return 0;
+		}
+	}
+
 	// Fecha o diario/MCM (ESC ate o menu do diario deixar de estar aberto, no maximo 5 vezes)
 	static volatile LONG g_closeMenusBusy = 0;		// v0.31.4: so larga quando a thread acaba (antes largava logo a seguir ao CreateThread)
 	DWORD WINAPI CloseMenusThread(LPVOID)
@@ -7473,6 +7625,7 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 				KhaosHost::SetIniPath(g_iniPath);
 				LoadConfig();
 				NordicSettings::Refresh();
+				if(g_cfg.behaviorScan) { HANDLE bh = CreateThread(NULL, 0, BhvScan::Thread, NULL, 0, NULL); if(bh) CloseHandle(bh); }
 				
 				{
 					const bool ok = DU_StartMovement();

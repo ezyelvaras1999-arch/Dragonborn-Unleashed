@@ -51,3 +51,8 @@ No KHA-OS, carrega numa ação de tecla (por exemplo "Tecla do lock") e prime a 
 - `AimTolerance=1.0`: o ponto de mira so se mexe quando se afasta mais do que esta tolerancia (graus); 0 desliga.
 - `DotAtAim=0`: com 1 o dot desenha-se no ponto de mira previsto em vez de no corpo do alvo.
 - Log: linhas `lead:` (avanco bruto, filtrado, tolerancia absorvida) enquanto o arco/magia esta a ser usado.
+
+## Behavior - procura so de leitura (zip G)
+
+- `BehaviorScan=1` (ini): 8 s depois do arranque, numa thread de prioridade baixa, procura no `TESV.exe` (em memoria) as strings `0_master`, `Behaviors`, `.hkx`, `hk_2010`, os pontos do codigo que as usam e as vtables (RTTI) das classes Havok/behavior. Escreve linhas `behavior-scan:` no log. Nao altera nada no jogo e nao faz hooks.
+- Serve para eu localizar o carregamento do behavior sem depurador; a injecao so entra depois, noutro zip.
