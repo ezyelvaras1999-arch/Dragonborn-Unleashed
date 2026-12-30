@@ -61,3 +61,9 @@ No KHA-OS, carrega numa ação de tecla (por exemplo "Tecla do lock") e prime a 
 
 - O scan escreve tambem o texto completo das strings `behavior`/`master`/`hkx`, os primeiros 256 bytes das funcoes `004333E0`, `0055ED60` e `01023580`, as chamadas que fazem e quem as chama.
 - `BehaviorTrace=1`: um desvio minimo (so regista; nao altera argumentos, registos nem retorno) em `004333E0` e `0055ED60`. Linhas `behavior-trace:` com o retorno, `ecx` e os 4 primeiros argumentos (com o texto, se forem strings). No maximo 70 linhas por funcao. Se a funcao nao comecar como esperado, nao instala nada. 0 desliga.
+
+## Behavior - construtoras e trace pela vtable (zip I)
+
+- O trace por desvio das duas funcoes do zip H nao foi chamado ao carregar um save (nao carregam behaviors): `BehaviorTrace` passa a 0 por omissao.
+- O scan procura agora quem usa `hk_2010.2.0-r1`, `strPlayerCharacterBehavior1stPGraph`, `behaviorFilenames`, `behaviorPath` e `Behaviors` (codigo e ponteiros em dados) e as funcoes que escrevem as vtables de `hkbBehaviorGraph`, `hkbCharacter`, `hkbBehaviorGraphData` e `hkbCharacterData` (construtoras provaveis).
+- `BehaviorVtable=1`: troca, nas vtables dessas 4 classes, os ponteiros das funcoes por um desvio que so regista (2 primeiras chamadas de cada slot com `this` e retorno, mais um resumo de chamadas a cada 5 s) e continua com a funcao original. Nao altera o codigo das funcoes. Linhas `vtable-trace:` no log. 0 desliga.

@@ -210,6 +210,7 @@ namespace
 		float	aimTolerance;		// v0.37.0: graus: o ponto de mira so se mexe quando o desvio passa disto (ignora oscilacoes pequenas)
 		int		leadSmoothMs;		// v0.37.0: filtro (ms) do avanco da previsao (0 = sem filtro)
 		int		behaviorScan;		// v0.38.0: 1 = procura (so leitura) as funcoes/vtables do behavior no TESV.exe e escreve no log
+		int		behaviorVtable;		// v0.40.0: 1 = trace pela vtable (troca de ponteiros) das classes hkb
 		int		behaviorTrace;		// v0.39.0: 1 = desvio de registo (nao altera nada) nas funcoes 004333E0 / 0055ED60
 		int		softSelect;			// v0.36.0: escolha do soft target: 0 = intencao (cone), 1 = circulo (o mais perto), 2 = misto (circulo + preferencia pela intencao)
 		float	lockBowFollow;		// v0.36.0: frequencia (rad/s) do seguidor criticamente amortecido do corpo com o arco puxado (0 = antigo)
@@ -425,7 +426,8 @@ namespace
 		{ "AimTolerance",			'f', &g_cfg.aimTolerance,		1.0f },
 		{ "LeadSmoothMs",			'i', &g_cfg.leadSmoothMs,		250.0f },
 		{ "BehaviorScan",			'i', &g_cfg.behaviorScan,		1.0f },
-		{ "BehaviorTrace",			'i', &g_cfg.behaviorTrace,	1.0f },
+		{ "BehaviorTrace",			'i', &g_cfg.behaviorTrace,	0.0f },
+		{ "BehaviorVtable",		'i', &g_cfg.behaviorVtable,	1.0f },
 		{ "SoftSelect",			'i', &g_cfg.softSelect,		2.0f },
 		{ "LockBowFollow",			'f', &g_cfg.lockBowFollow,		18.0f },
 		{ "ArrowSpeedMult",		'f', &g_cfg.arrowSpeedMult,	1.0f },
@@ -6366,7 +6368,7 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 	{
 		struct Sec { UInt8 * b; DWORD size; DWORD ch; char name[9]; };
 		static Sec g_sec[24]; static int g_nsec = 0; static int g_lines = 0;
-		static const int kMaxLines = 520;
+		static const int kMaxLines = 700;
 
 		static void Line(const char * fmt, ...)
 		{
@@ -6435,6 +6437,11 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 					const UInt32 fs = FuncStart(xr[k]); char hx[100];
 					Hex(fs ? fs : xr[k], 20, hx, sizeof(hx));
 					Line("    used at %08X | function start %08X | bytes %s", (unsigned)xr[k], (unsigned)fs, hx);
+				}
+				if(maxXref > 0)
+				{
+					UInt32 dx[6]; const int nd = FindBytes(pat, 4, dx, 4, false, true, 4);
+					for(int k = 0; k < nd; ++k) Line("    pointer to it stored in the data at %08X", (unsigned)dx[k]);
 				}
 			}
 		}
@@ -6639,6 +6646,94 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 			Detour(0x0055ED60, (void *)Stub1, 1);
 		}
 
+		// ---- zip I: construtoras (quem escreve a vtable) e trace pela vtable (troca de ponteiros, sem mexer no codigo das funcoes) ----
+		static void VtXrefs(const char * cls, UInt32 vt)
+		{
+			UInt32 xr[10]; UInt8 pat[4]; memcpy(pat, &vt, 4);
+			const int n = FindBytes(pat, 4, xr, 10, true, false, 1);
+			Line("vtable %s %08X written in %d place(s) of the code (probable constructors):", cls, (unsigned)vt, n);
+			for(int i = 0; i < n; ++i)
+			{
+				const UInt32 fs = FuncStart(xr[i]); char hx[100]; Hex(fs ? fs : xr[i], 16, hx, sizeof(hx));
+				Line("  at %08X | function start %08X | bytes %s", (unsigned)xr[i], (unsigned)fs, hx);
+			}
+		}
+		static volatile LONG g_slotCount[4 * 64];
+		static LONG g_slotSeen[4 * 64];
+		static int g_slotLogged[4 * 64];
+		static UInt32 g_slotOrig[4 * 64];
+		static const char * g_slotCls[4] = { "hkbBehaviorGraph", "hkbCharacter", "hkbBehaviorGraphData", "hkbCharacterData" };
+		static int g_slotN[4] = { 0, 0, 0, 0 };
+		static void __cdecl SlotLog(int id, UInt32 ecx, UInt32 sp)
+		{
+			InterlockedIncrement(&g_slotCount[id]);
+			if(g_slotLogged[id] >= 2) return;
+			++g_slotLogged[id];
+			UInt32 ret = 0; __try { ret = *(const UInt32 *)sp; } __except(EXCEPTION_EXECUTE_HANDLER) { }
+			_MESSAGE("vtable-trace: %s slot %d called | this %08X | return %08X | thread %lu", g_slotCls[id >> 6], id & 63, (unsigned)ecx, (unsigned)ret, (unsigned long)GetCurrentThreadId());
+		}
+		static DWORD WINAPI SlotSummary(LPVOID)
+		{
+			int lines = 0;
+			for(int it = 0; it < 120 && lines < 60; ++it)
+			{
+				Sleep(5000);
+				char buf[360]; int w = 0; buf[0] = 0; bool any = false;
+				for(int c = 0; c < 4 && w < 330; ++c)
+				{
+					for(int s = 0; s < g_slotN[c] && w < 330; ++s)
+					{
+						const int id = c * 64 + s; const LONG v = g_slotCount[id];
+						if(v != g_slotSeen[id]) { w += sprintf_s(buf + w, sizeof(buf) - w, "%s%s[%d]+%ld", any ? " " : "", c == 0 ? "graph" : (c == 1 ? "char" : (c == 2 ? "graphData" : "charData")), s, (long)(v - g_slotSeen[id])); g_slotSeen[id] = v; any = true; }
+					}
+				}
+				if(any) { ++lines; _MESSAGE("vtable-trace: calls in the last 5 s: %s", buf); }
+			}
+			return 0;
+		}
+		static bool InstallVtables()
+		{
+			struct VT { UInt32 vt; };
+			static const UInt32 vts[4] = { 0x0112592C, 0x01144360, 0x011401FC, 0x011467CC };
+			UInt8 * mem = (UInt8 *)VirtualAlloc(NULL, 32768, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+			if(!mem) { _MESSAGE("vtable-trace: could not allocate memory - not installed"); return false; }
+			int off = 0, total = 0;
+			for(int c = 0; c < 4; ++c)
+			{
+				int n = 0;
+				for(int s = 0; s < 48; ++s)
+				{
+					UInt32 * slot = (UInt32 *)(vts[c] + 4 * s);
+					UInt32 f = 0;
+					__try { f = *slot; } __except(EXCEPTION_EXECUTE_HANDLER) { f = 0; }
+					if(f < 0x00401000 || f >= 0x0106B000) break;
+					const int id = c * 64 + s;
+					g_slotOrig[id] = f;
+					UInt8 * p = mem + off;
+					int k = 0;
+					p[k++] = 0x60; p[k++] = 0x9C;												// pushad; pushfd
+					p[k++] = 0x8D; p[k++] = 0x44; p[k++] = 0x24; p[k++] = 0x24;					// lea eax,[esp+36]
+					p[k++] = 0x50;																// push eax
+					p[k++] = 0x8B; p[k++] = 0x44; p[k++] = 0x24; p[k++] = 0x20;					// mov eax,[esp+32]
+					p[k++] = 0x50;																// push eax
+					p[k++] = 0x68; *(INT32 *)(p + k) = id; k += 4;								// push id
+					p[k++] = 0xE8; *(INT32 *)(p + k) = (INT32)((UInt32)SlotLog - ((UInt32)(p + k) + 4)); k += 4;	// call SlotLog
+					p[k++] = 0x83; p[k++] = 0xC4; p[k++] = 0x0C;								// add esp,12
+					p[k++] = 0x9D; p[k++] = 0x61;												// popfd; popad
+					p[k++] = 0xFF; p[k++] = 0x25; *(UInt32 *)(p + k) = (UInt32)&g_slotOrig[id]; k += 4;	// jmp [orig]
+					off += (k + 15) & ~15;
+					DWORD old = 0;
+					if(VirtualProtect(slot, 4, PAGE_READWRITE, &old)) { *slot = (UInt32)p; VirtualProtect(slot, 4, old, &old); ++n; ++total; }
+					if(off > 32768 - 64) break;
+				}
+				g_slotN[c] = n;
+				_MESSAGE("vtable-trace: %s vtable %08X: %d slot(s) hooked", g_slotCls[c], (unsigned)vts[c], n);
+			}
+			FlushInstructionCache(GetCurrentProcess(), mem, 32768);
+			if(total > 0) { HANDLE h = CreateThread(NULL, 0, SlotSummary, NULL, 0, NULL); if(h) CloseHandle(h); }
+			return total > 0;
+		}
+
 		static void Run()
 		{
 			__try
@@ -6661,6 +6756,10 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 
 			Strings("behavior file", "0_master", 6, 5);
 			Strings("behavior folder", "Behaviors", 6, 5);
+			Strings("havok version check", "hk_2010.2.0-r1", 3, 6);
+			Strings("game setting", "strPlayerCharacterBehavior1stPGraph", 3, 6);
+			Strings("havok field", "behaviorFilenames", 3, 4);
+			Strings("havok field", "behaviorPath", 3, 4);
 			Strings("havok version", "hk_2010", 3, 0);
 			Strings("havok packfile", ".hkx", 6, 4);
 			Strings("animation graph", "Animation Graph", 3, 3);
@@ -6673,6 +6772,7 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 			DumpFunction(0x004333E0); Callers(0x004333E0);
 			DumpFunction(0x0055ED60); Callers(0x0055ED60);
 			DumpFunction(0x01023580);
+			VtXrefs("hkbBehaviorGraph", 0x0112592C); VtXrefs("hkbCharacter", 0x01144360); VtXrefs("hkbBehaviorGraphData", 0x011401FC); VtXrefs("hkbCharacterData", 0x011467CC);
 			Line("end (%d lines)", g_lines);
 		}
 		static DWORD WINAPI Thread(LPVOID)
@@ -7806,6 +7906,7 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 				LoadConfig();
 				NordicSettings::Refresh();
 				if(g_cfg.behaviorTrace) BhvScan::InstallTrace();
+				if(g_cfg.behaviorVtable) BhvScan::InstallVtables();
 				if(g_cfg.behaviorScan) { HANDLE bh = CreateThread(NULL, 0, BhvScan::Thread, NULL, 0, NULL); if(bh) CloseHandle(bh); }
 				
 				{
