@@ -205,6 +205,9 @@ namespace
 		int		lockArrowTilt;		// v0.25.0: 1 = com o lock e um arco, a flecha sai mais reta (INI f1P/f3PArrowTiltUpAngle), reposto ao largar
 		int		beamRail;			// v0.25.0: 1 = em cima da viga o movimento lateral e removido (trilho) e o jogador e puxado ao centro
 		int		beamEnd;			// v0.26.2: 1 = no fim da viga o movimento abranda e para (soltar e premir outra vez deixa-te cair)
+		int		dotAtAim;			// v0.37.0: 1 = o dot desenha-se no ponto de mira (com previsao) em vez de no corpo do alvo
+		float	aimTolerance;		// v0.37.0: graus: o ponto de mira so se mexe quando o desvio passa disto (ignora oscilacoes pequenas)
+		int		leadSmoothMs;		// v0.37.0: filtro (ms) do avanco da previsao (0 = sem filtro)
 		int		softSelect;			// v0.36.0: escolha do soft target: 0 = intencao (cone), 1 = circulo (o mais perto), 2 = misto (circulo + preferencia pela intencao)
 		float	lockBowFollow;		// v0.36.0: frequencia (rad/s) do seguidor criticamente amortecido do corpo com o arco puxado (0 = antigo)
 		float	arrowSpeedMult;		// v0.35.0: multiplicador da velocidade das flechas/virotes (1 = vanilla)
@@ -415,6 +418,9 @@ namespace
 		{ "LockBowSnapSmooth",		'f', &g_cfg.lockBowSnapSmooth,	40.0f },
 		{ "LockBowSmooth",			'f', &g_cfg.lockBowSmooth,		120.0f },
 		{ "LockBowSpeed",			'f', &g_cfg.lockBowSpeed,		1432.0f },
+		{ "DotAtAim",				'i', &g_cfg.dotAtAim,			0.0f },
+		{ "AimTolerance",			'f', &g_cfg.aimTolerance,		1.0f },
+		{ "LeadSmoothMs",			'i', &g_cfg.leadSmoothMs,		250.0f },
 		{ "SoftSelect",			'i', &g_cfg.softSelect,		2.0f },
 		{ "LockBowFollow",			'f', &g_cfg.lockBowFollow,		18.0f },
 		{ "ArrowSpeedMult",		'f', &g_cfg.arrowSpeedMult,	1.0f },
@@ -5202,6 +5208,8 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 		const bool bowAlways = g_cfg.predictAlways && BowEquipped(player);
 		const bool assist = ((LONG)(g_assistUntil - now) > 0) || bowAlways;
 		g_assist = assist ? 1 : 0;
+		const float ax0 = ax, ay0 = ay, az0 = az;
+		bool leadApplied = false;
 		if(assist && g_cfg.predictEnabled)
 		{
 			const float sxp = me.x, syp = me.y, szp = me.z + g_cfg.playerAimHeight;
@@ -5226,6 +5234,7 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 				}
 				ax = px; ay = py;
 				az = pz + (bow ? 0.5f * ProjGravityNow() * t * t : 0.0f);
+				leadApplied = true;
 				static DWORD lastPredLog = 0;
 				if(g_cfg.verbose && now - lastPredLog > 400)
 				{
@@ -5236,6 +5245,50 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 							 bow ? 0.5f * ProjGravityNow() * t * t : 0.0f);
 				}
 			}
+		}
+		// v0.37.0: o avanco da previsao (mira - posicao do alvo) e filtrado a parte, e o ponto de mira so se mexe quando sai de uma tolerancia angular.
+		// Assim o ruido da velocidade do alvo nao chega ao corpo/camera (uma so regra de centrar, com um ponto de mira calmo).
+		{
+			static float s_l[3] = { 0, 0, 0 }, s_mf[3] = { 0, 0, 0 }; static UInt32 s_lid = 0; static double s_lt = 0.0; static bool s_mfOk = false;
+			static DWORD s_ll = 0; static int s_ln = 0;
+			if(leadApplied)
+			{
+				const double q = QpcSec();
+				const float raw[3] = { ax - ax0, ay - ay0, az - az0 };
+				const double dtl = s_lt > 0.0 ? q - s_lt : 0.0;
+				if(s_lid != a->formID || dtl <= 0.0 || dtl > 0.3 || g_cfg.leadSmoothMs < 1) { s_l[0] = raw[0]; s_l[1] = raw[1]; s_l[2] = raw[2]; }
+				else { const float al = 1.0f - expf(-(float)(dtl * 1000.0) / (float)g_cfg.leadSmoothMs); for(int k = 0; k < 3; ++k) s_l[k] += (raw[k] - s_l[k]) * al; }
+				s_lt = q;
+				ax = ax0 + s_l[0]; ay = ay0 + s_l[1]; az = az0 + s_l[2];
+				const float ex = me.x, ey = me.y, ez = me.z + g_cfg.playerAimHeight;
+				const float dist2 = sqrtf((ax - ex) * (ax - ex) + (ay - ey) * (ay - ey) + (az - ez) * (az - ez));
+				float gap = 0.0f;
+				if(g_cfg.aimTolerance > 0.0f && dist2 > 1.0f)
+				{
+					if(!s_mfOk || s_lid != a->formID) { s_mf[0] = ax; s_mf[1] = ay; s_mf[2] = az; }
+					else
+					{
+						const float dx = ax - s_mf[0], dy = ay - s_mf[1], dz = az - s_mf[2];
+						const float len = sqrtf(dx * dx + dy * dy + dz * dz);
+						const float allow = dist2 * tanf(g_cfg.aimTolerance * kPi / 180.0f);
+						gap = len;
+						if(len > allow && len > 0.0001f) { const float f = 1.0f - allow / len; s_mf[0] += dx * f; s_mf[1] += dy * f; s_mf[2] += dz * f; }
+					}
+					const float rx = ax, ry = ay, rz = az;
+					ax = s_mf[0]; ay = s_mf[1]; az = s_mf[2];
+					s_mfOk = true;
+					gap = sqrtf((rx - ax) * (rx - ax) + (ry - ay) * (ry - ay) + (rz - az) * (rz - az));
+				}
+				else s_mfOk = false;
+				s_lid = a->formID;
+				if(RangedHeld(player) && s_ln < 300 && (DWORD)(now - s_ll) >= 200 && dist2 > 1.0f)
+				{
+					s_ll = now; ++s_ln;
+					const float rl = sqrtf(raw[0] * raw[0] + raw[1] * raw[1] + raw[2] * raw[2]), sl = sqrtf(s_l[0] * s_l[0] + s_l[1] * s_l[1] + s_l[2] * s_l[2]);
+					_MESSAGE("lead: raw %.2f deg, filtered %.2f deg | tolerance absorbed %.2f deg | dist %.0f", atanf(rl / dist2) * 57.2958f, atanf(sl / dist2) * 57.2958f, atanf(gap / dist2) * 57.2958f, dist2);
+				}
+			}
+			else { s_lt = 0.0; s_mfOk = false; }
 		}
 		if(g_cfg.aimGroundMargin > 0.0f) { const float minZ = pos.z + g_cfg.aimGroundMargin; if(az < minZ) az = minZ; }		// v0.34.0: a mira nunca vai abaixo do chao do alvo
 		g_aimX = ax; g_aimY = ay; g_aimZ = az;
@@ -6452,6 +6505,7 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 				if(g_lockOwn && g_cfg.dotLock && g_lockActor && !g_dotTargetGone)
 				{
 					g_dotWX = g_lockCenter[0]; g_dotWY = g_lockCenter[1]; g_dotWZ = g_lockCenter[2];
+					if(g_cfg.dotAtAim && g_assist) { g_dotWX = g_aimX; g_dotWY = g_aimY; g_dotWZ = g_aimZ; }		// v0.37.0: o dot acompanha o ponto de mira previsto
 					show = true;
 				}
 				else if(!g_lockOwn && g_active && g_cfg.dotSoft && !g_cfg.logOnly)

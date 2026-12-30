@@ -44,3 +44,10 @@ No KHA-OS, carrega numa ação de tecla (por exemplo "Tecla do lock") e prime a 
 
 - `SoftSelect` (primeira aba do KHA-OS): 0 intencao (cone), 1 circulo (o mais perto, 360 graus), 2 misto (omissao: o mais perto, com preferencia ligeira pelo lado da intencao). Substitui o antigo `Shape`.
 - `LockBowFollow=18`: com o arco puxado o corpo segue o alvo com um seguidor criticamente amortecido (velocidade continua), para nao tremer com alvos que se movem na lateral. 0 = comportamento do zip D.
+
+## Mira calma com alvo em movimento (zip F)
+
+- `LeadSmoothMs=250`: o avanco da previsao (mira - posicao do alvo) e filtrado a parte; o ruido da velocidade do alvo deixa de chegar ao corpo e a camara.
+- `AimTolerance=1.0`: o ponto de mira so se mexe quando se afasta mais do que esta tolerancia (graus); 0 desliga.
+- `DotAtAim=0`: com 1 o dot desenha-se no ponto de mira previsto em vez de no corpo do alvo.
+- Log: linhas `lead:` (avanco bruto, filtrado, tolerancia absorvida) enquanto o arco/magia esta a ser usado.
