@@ -6368,7 +6368,7 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 	{
 		struct Sec { UInt8 * b; DWORD size; DWORD ch; char name[9]; };
 		static Sec g_sec[24]; static int g_nsec = 0; static int g_lines = 0;
-		static const int kMaxLines = 700;
+		static const int kMaxLines = 1500;
 
 		static void Line(const char * fmt, ...)
 		{
@@ -6664,9 +6664,16 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 		static UInt32 g_slotOrig[4 * 64];
 		static const char * g_slotCls[4] = { "hkbBehaviorGraph", "hkbCharacter", "hkbBehaviorGraphData", "hkbCharacterData" };
 		static int g_slotN[4] = { 0, 0, 0, 0 };
+		static UInt32 g_graphThis[12]; static volatile LONG g_ngraph = 0;
 		static void __cdecl SlotLog(int id, UInt32 ecx, UInt32 sp)
 		{
 			InterlockedIncrement(&g_slotCount[id]);
+			if(id < 64 && g_ngraph < 12)		// guarda ate 12 instancias distintas de hkbBehaviorGraph (para o mapa da zip J)
+			{
+				bool have = false; const LONG n = g_ngraph;
+				for(LONG i = 0; i < n; ++i) if(g_graphThis[i] == ecx) { have = true; break; }
+				if(!have && ecx > 0x10000 && g_ngraph < 12) { g_graphThis[g_ngraph] = ecx; InterlockedIncrement(&g_ngraph); }
+			}
 			if(g_slotLogged[id] >= 2) return;
 			++g_slotLogged[id];
 			UInt32 ret = 0; __try { ret = *(const UInt32 *)sp; } __except(EXCEPTION_EXECUTE_HANDLER) { }
@@ -6734,6 +6741,306 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 			return total > 0;
 		}
 
+		// ---- zip J: estrutura das classes Havok (reflexao guardada no proprio TESV.exe) e mapa dos grafos vivos. SO LEITURA ----
+		struct HkMem { char name[48]; UInt32 cls; UInt8 type, sub; INT16 carr; UInt16 flags, off; };
+		struct HkCls { char name[64]; UInt32 addr; };
+		static HkCls g_hk[80]; static int g_nhk = 0; static int g_stride = 0;
+		static UInt32 g_graphThis[12]; static int g_ngraph = 0;
+
+		static bool Rd(UInt32 a, UInt32 & v) { __try { v = *(const UInt32 *)a; return true; } __except(EXCEPTION_EXECUTE_HANDLER) { v = 0; return false; } }
+		static bool RdS(UInt32 a, char * out, int cap)
+		{
+			out[0] = 0; if(a < 0x10000) return false;
+			__try { int w = 0; const char * c = (const char *)a; while(w < cap - 1 && c[w] >= 32 && c[w] < 127) { out[w] = c[w]; ++w; } out[w] = 0; return w > 0; }
+			__except(EXCEPTION_EXECUTE_HANDLER) { out[0] = 0; return false; }
+		}
+		static bool Plaus(UInt32 p) { return p >= 0x00010000 && p < 0x7FFF0000; }
+		static bool StrPtr(UInt32 addr, char * out, int cap)		// hkStringPtr / const char *: o bit 0 e uma marca
+		{
+			UInt32 p = 0; out[0] = 0;
+			if(!Rd(addr, p)) return false;
+			return RdS(p & ~1u, out, cap);
+		}
+		static int DetectStride(UInt32 mp, int nm)
+		{
+			static const int cand[3] = { 24, 20, 28 };
+			const int cnt = nm < 4 ? nm : 4;
+			if(cnt < 2) return 0;
+			for(int c = 0; c < 3; ++c)
+			{
+				bool ok = true;
+				for(int i = 0; i < cnt && ok; ++i) { UInt32 np = 0; char s[8]; if(!Rd(mp + i * cand[c], np) || !RdS(np, s, 8) || s[0] != 'm' || s[1] != '_') ok = false; }
+				if(ok) return cand[c];
+			}
+			return 0;
+		}
+		static UInt32 ClassAddr(const char * name)
+		{
+			for(int i = 0; i < g_nhk; ++i) if(strcmp(g_hk[i].name, name) == 0) return g_hk[i].addr;
+			UInt32 found = 0;
+			UInt8 pat[80]; const int n = (int)strlen(name); if(n > 70) return 0;
+			memcpy(pat, name, n); pat[n] = 0;
+			UInt32 hits[8]; const int nh = FindBytes(pat, n + 1, hits, 8, false, true, 1);
+			for(int i = 0; i < nh && !found; ++i)
+			{
+				UInt8 before = 1; __try { before = ((const UInt8 *)hits[i])[-1]; } __except(EXCEPTION_EXECUTE_HANDLER) { }
+				if(before != 0) continue;
+				UInt32 ptrs[6]; UInt8 p4[4]; memcpy(p4, &hits[i], 4);
+				const int np = FindBytes(p4, 4, ptrs, 6, false, true, 4);
+				for(int k = 0; k < np && !found; ++k)
+				{
+					UInt32 sz = 0, nm = 0, mp = 0, par = 0;
+					if(!Rd(ptrs[k] + 8, sz) || !Rd(ptrs[k] + 28, nm) || !Rd(ptrs[k] + 24, mp) || !Rd(ptrs[k] + 4, par)) continue;
+					if(sz >= 1 && sz <= 8192 && nm <= 200 && (nm == 0 || Plaus(mp)) && (par == 0 || Plaus(par))) found = ptrs[k];
+				}
+			}
+			if(g_nhk < 80) { strncpy_s(g_hk[g_nhk].name, sizeof(g_hk[g_nhk].name), name, _TRUNCATE); g_hk[g_nhk].addr = found; ++g_nhk; }
+			if(found && !g_stride) { UInt32 nm = 0, mp = 0; if(Rd(found + 28, nm) && Rd(found + 24, mp)) g_stride = DetectStride(mp, (int)nm); }
+			return found;
+		}
+		static bool ReadMember(UInt32 cls, int i, HkMem & m)
+		{
+			UInt32 nm = 0, mp = 0;
+			if(!g_stride || !Rd(cls + 28, nm) || !Rd(cls + 24, mp) || i >= (int)nm) return false;
+			const UInt32 b = mp + i * g_stride; UInt32 np = 0, cl = 0;
+			if(!Rd(b, np) || !Rd(b + 4, cl)) return false;
+			m.name[0] = 0; RdS(np, m.name, sizeof(m.name)); m.cls = cl;
+			__try { m.type = *(const UInt8 *)(b + 12); m.sub = *(const UInt8 *)(b + 13); m.carr = *(const INT16 *)(b + 14); m.flags = *(const UInt16 *)(b + 16); m.off = *(const UInt16 *)(b + 18); return true; }
+			__except(EXCEPTION_EXECUTE_HANDLER) { return false; }
+		}
+		static bool FindMember(UInt32 cls, const char * mem, HkMem & out)
+		{
+			for(int guard = 0; guard < 8 && cls; ++guard)
+			{
+				UInt32 nm = 0, par = 0; Rd(cls + 28, nm); Rd(cls + 4, par);
+				for(int i = 0; i < (int)nm; ++i) { HkMem m; if(ReadMember(cls, i, m) && strcmp(m.name, mem) == 0) { out = m; return true; } }
+				cls = par;
+			}
+			return false;
+		}
+		static const char * TypeName(int t)
+		{
+			static const char * const n[] = { "void", "bool", "char", "int8", "uint8", "int16", "uint16", "int32", "uint32", "int64", "uint64", "real", "vector4", "quaternion", "matrix3", "rotation", "qstransform",
+											  "matrix4", "transform", "zero", "pointer", "funcptr", "array", "inplacearray", "enum", "struct", "simplearray", "heterogeneous", "variant", "cstring", "ulong", "flags", "half", "stringptr" };
+			return (t >= 0 && t < 34) ? n[t] : "?";
+		}
+		static void DumpClass(const char * name)
+		{
+			const UInt32 ca = ClassAddr(name);
+			if(!ca) { Line("reflection: class %s not found", name); return; }
+			UInt32 sz = 0, nm = 0, par = 0; Rd(ca + 8, sz); Rd(ca + 28, nm); Rd(ca + 4, par);
+			char pn[64] = ""; if(par) { UInt32 np = 0; if(Rd(par, np)) RdS(np, pn, sizeof(pn)); }
+			Line("reflection: class %s at %08X | parent %s | size %u | %u own members | stride %d", name, (unsigned)ca, pn[0] ? pn : "-", (unsigned)sz, (unsigned)nm, g_stride);
+			char buf[380]; int w = 0, per = 0;
+			for(int i = 0; i < (int)nm && i < 60; ++i)
+			{
+				HkMem m; if(!ReadMember(ca, i, m)) break;
+				char sub[40] = ""; if(m.sub) sprintf_s(sub, sizeof(sub), "<%s>", TypeName(m.sub));
+				char arr[16] = ""; if(m.carr > 0) sprintf_s(arr, sizeof(arr), "[%d]", (int)m.carr);
+				w += sprintf_s(buf + w, sizeof(buf) - w, "%s +%u %s%s%s", per ? " |" : "", (unsigned)m.off, m.name, arr, "");
+				w += sprintf_s(buf + w, sizeof(buf) - w, " (%s%s)", TypeName(m.type), sub);
+				if(++per == 3 || w > 270) { Line("  %s", buf); w = 0; per = 0; }
+			}
+			if(per) Line("  %s", buf);
+		}
+
+		static bool RttiName(UInt32 obj, char * out, int cap)		// nome da classe pelo RTTI do MSVC, no formato do Havok (A@B -> BA)
+		{
+			UInt32 vt = 0, col = 0, td = 0;
+			out[0] = 0;
+			if(!Rd(obj, vt) || vt < 0x0106B000 || vt >= 0x0123B000 || !Rd(vt - 4, col) || !Plaus(col) || !Rd(col + 12, td) || !Plaus(td)) return false;
+			char raw[96]; if(!RdS(td + 8, raw, sizeof(raw))) return false;
+			if(strncmp(raw, ".?AV", 4) != 0) return false;
+			char * s = raw + 4; char * e = strstr(s, "@@"); if(e) *e = 0;
+			char * at = strchr(s, '@');
+			if(at) { *at = 0; _snprintf_s(out, cap, _TRUNCATE, "%s%s", at + 1, s); }
+			else _snprintf_s(out, cap, _TRUNCATE, "%s", s);
+			return true;
+		}
+		static int g_nameLines = 0, g_treeLines = 0, g_nodes = 0, g_nvis = 0; static UInt32 g_vis[320];
+		static void Walk(UInt32 obj, int depth, const char * via)
+		{
+			if(g_nodes >= 220 || depth > 8 || g_treeLines > 260) return;
+			UInt32 vt = 0; if(!Rd(obj, vt) || vt < 0x0106B000 || vt >= 0x0123B000) return;
+			for(int i = 0; i < g_nvis; ++i) if(g_vis[i] == obj) return;
+			if(g_nvis < 320) g_vis[g_nvis++] = obj;
+			char rn[80]; if(!RttiName(obj, rn, sizeof(rn))) return;
+			++g_nodes;
+			const UInt32 ca = ClassAddr(rn);
+			char nm[100] = "", an[100] = ""; HkMem m;
+			if(ca)
+			{
+				if(FindMember(ca, "m_name", m)) StrPtr(obj + m.off, nm, sizeof(nm));
+				if(FindMember(ca, "m_animationName", m)) StrPtr(obj + m.off, an, sizeof(an));
+				else if(FindMember(ca, "m_behaviorName", m)) StrPtr(obj + m.off, an, sizeof(an));
+			}
+			++g_treeLines;
+			Line("tree: %*s%s '%s'%s%s%s (%s) @%08X", depth * 2, "", rn, nm, an[0] ? " -> '" : "", an, an[0] ? "'" : "", via, (unsigned)obj);
+			if(!ca) return;
+			UInt32 c = ca;
+			for(int guard = 0; guard < 8 && c; ++guard)
+			{
+				UInt32 nmem = 0, par = 0; Rd(c + 28, nmem); Rd(c + 4, par);
+				for(int i = 0; i < (int)nmem && i < 60; ++i)
+				{
+					HkMem mm; if(!ReadMember(c, i, mm)) break;
+					if(mm.type == 20) { UInt32 ch = 0; if(Rd(obj + mm.off, ch) && ch) Walk(ch, depth + 1, mm.name); }
+					else if(mm.type == 22 && mm.sub == 20)
+					{
+						UInt32 ap = 0, sz = 0; Rd(obj + mm.off, ap); Rd(obj + mm.off + 4, sz); sz &= 0x3FFFFFFF;
+						for(UInt32 j = 0; j < sz && j < 64 && ap; ++j) { UInt32 e = 0; if(Rd(ap + 4 * j, e) && e) Walk(e, depth + 1, mm.name); }
+					}
+				}
+				c = par;
+			}
+		}
+		static void PrintNames(const char * label, UInt32 arr)
+		{
+			UInt32 ap = 0, sz = 0; if(!Rd(arr, ap) || !Rd(arr + 4, sz)) return;
+			sz &= 0x3FFFFFFF;
+			Line("graph: %s: %u", label, (unsigned)sz);
+			char buf[380]; int w = 0; int first = 0;
+			for(UInt32 i = 0; i < sz && i < 1500 && g_nameLines < 170; ++i)
+			{
+				char s[70]; if(!StrPtr(ap + 4 * i, s, sizeof(s))) strcpy_s(s, sizeof(s), "?");
+				if(w + (int)strlen(s) + 12 > (int)sizeof(buf) - 4) { ++g_nameLines; Line("  %s[%u..]: %s", label, (unsigned)first, buf); w = 0; first = (int)i; }
+				w += sprintf_s(buf + w, sizeof(buf) - w, "%u=%s, ", (unsigned)i, s);
+			}
+			if(w) { ++g_nameLines; Line("  %s[%u..]: %s", label, (unsigned)first, buf); }
+		}
+		static void GraphMap(UInt32 g)
+		{
+			UInt32 vt = 0; if(!Rd(g, vt) || vt != 0x0112592C) return;
+			const UInt32 gc = ClassAddr("hkbBehaviorGraph"); if(!gc) return;
+			HkMem m; char nm[110] = "";
+			if(FindMember(gc, "m_name", m)) StrPtr(g + m.off, nm, sizeof(nm));
+			UInt32 data = 0, root = 0;
+			if(FindMember(gc, "m_data", m)) Rd(g + m.off, data);
+			if(FindMember(gc, "m_rootGenerator", m)) Rd(g + m.off, root);
+			Line("graph: %08X name '%s' | data %08X | root generator %08X", (unsigned)g, nm, (unsigned)data, (unsigned)root);
+			UInt32 sd = 0;
+			if(data && ClassAddr("hkbBehaviorGraphData") && FindMember(ClassAddr("hkbBehaviorGraphData"), "m_stringData", m)) Rd(data + m.off, sd);
+			if(sd && ClassAddr("hkbBehaviorGraphStringData"))
+			{
+				const UInt32 sc = ClassAddr("hkbBehaviorGraphStringData");
+				if(FindMember(sc, "m_eventNames", m)) PrintNames("events", sd + m.off);
+				if(FindMember(sc, "m_variableNames", m)) PrintNames("variables", sd + m.off);
+			}
+			g_nodes = 0; g_nvis = 0; g_treeLines = 0;
+			if(root) Walk(root, 0, "root");
+			Line("graph: %08X tree: %d nodes", (unsigned)g, g_nodes);
+		}
+		static bool GraphName(UInt32 g, char * nm, int cap)
+		{
+			nm[0] = 0; UInt32 vt = 0; HkMem m; const UInt32 gc = ClassAddr("hkbBehaviorGraph");
+			if(!gc || !Rd(g, vt) || vt != 0x0112592C || !FindMember(gc, "m_name", m)) return false;
+			return StrPtr(g + m.off, nm, cap);
+		}
+		static DWORD WINAPI MapThread(LPVOID)
+		{
+			static const DWORD waits[5] = { 15000, 40000, 60000, 120000, 240000 };
+			char seen[8][64]; int ns = 0; int printed = 0; int listed = 0;
+			for(int pass = 0; pass < 5 && printed < 3; ++pass)
+			{
+				Sleep(waits[pass]);
+				const int n = g_ngraph;
+				for(int i = 0; i < n && i < 12; ++i)
+				{
+					char nm[64]; if(!GraphName(g_graphThis[i], nm, sizeof(nm))) continue;
+					if(i >= listed) Line("graph: captured #%d %08X name '%s'", i, (unsigned)g_graphThis[i], nm);
+					bool dup = false; for(int k = 0; k < ns; ++k) if(strcmp(seen[k], nm) == 0) dup = true;
+					if(dup || printed >= 3 || ns >= 8) continue;
+					strcpy_s(seen[ns++], 64, nm);
+					GraphMap(g_graphThis[i]); ++printed;
+				}
+				listed = n;
+			}
+			return 0;
+		}
+
+		// ---- zip J: trace so de leitura nas construtoras de hkbBehaviorGraphData (00BD62E0) e hkbCharacterData (00BFEF10) ----
+		static UInt32 g_ctorTramp[2] = { 0, 0 };
+		static int g_ctorN[2] = { 0, 0 };
+		static void __cdecl CtorLog(int id, UInt32 ecx, UInt32 sp)
+		{
+			if(g_ctorN[id] >= 40) return;
+			++g_ctorN[id];
+			__try
+			{
+				const UInt32 * a = (const UInt32 *)sp;
+				char d1[130], d2[130], r0[80], r1[80]; Describe(a[1], d1, sizeof(d1)); Describe(a[2], d2, sizeof(d2));
+				if(!RttiName(ecx, r0, sizeof(r0))) strcpy_s(r0, sizeof(r0), "-");
+				if(!RttiName(a[1], r1, sizeof(r1))) strcpy_s(r1, sizeof(r1), "-");
+				_MESSAGE("behavior-trace: ctor %s #%d | return %08X | this/ecx %08X (%s) | arg1 %s (%s) | arg2 %s | thread %lu",
+						 id == 0 ? "hkbBehaviorGraphData 00BD62E0" : "hkbCharacterData 00BFEF10", g_ctorN[id], (unsigned)a[0], (unsigned)ecx, r0, d1, r1, d2, (unsigned long)GetCurrentThreadId());
+			}
+			__except(EXCEPTION_EXECUTE_HANDLER) { }
+		}
+		static __declspec(naked) void CtorStub0()
+		{
+			__asm {
+				pushad
+				pushfd
+				lea eax, [esp + 36]
+				push eax
+				mov eax, [esp + 32]
+				push eax
+				push 0
+				call CtorLog
+				add esp, 12
+				popfd
+				popad
+				jmp dword ptr [g_ctorTramp]
+			}
+		}
+		static __declspec(naked) void CtorStub1()
+		{
+			__asm {
+				pushad
+				pushfd
+				lea eax, [esp + 36]
+				push eax
+				mov eax, [esp + 32]
+				push eax
+				push 1
+				call CtorLog
+				add esp, 12
+				popfd
+				popad
+				jmp dword ptr [g_ctorTramp + 4]
+			}
+		}
+		static bool DetourExact(UInt32 fn, const UInt8 * expect, int len, void * stub, int idx)
+		{
+			__try
+			{
+				const UInt8 * c = (const UInt8 *)fn;
+				if(memcmp(c, expect, len) != 0) { _MESSAGE("behavior-trace: %08X prologue differs from expected - not installed", (unsigned)fn); return false; }
+				UInt8 * t = (UInt8 *)VirtualAlloc(NULL, 32, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+				if(!t) return false;
+				memcpy(t, c, len);
+				t[len] = 0xE9; *(INT32 *)(t + len + 1) = (INT32)((fn + len) - ((UInt32)t + len + 5));
+				g_ctorTramp[idx] = (UInt32)t;
+				DWORD old = 0;
+				if(!VirtualProtect((void *)fn, 8, PAGE_EXECUTE_READWRITE, &old)) return false;
+				UInt8 * w = (UInt8 *)fn;
+				for(int i = 5; i < len; ++i) w[i] = 0x90;
+				w[0] = 0xE9; *(INT32 *)(w + 1) = (INT32)((UInt32)stub - (fn + 5));
+				VirtualProtect((void *)fn, 8, old, &old);
+				FlushInstructionCache(GetCurrentProcess(), (void *)fn, 8);
+				_MESSAGE("behavior-trace: constructor trace installed on %08X (copy at %08X)", (unsigned)fn, (unsigned)t);
+				return true;
+			}
+			__except(EXCEPTION_EXECUTE_HANDLER) { _MESSAGE("behavior-trace: exception while installing on %08X", (unsigned)fn); return false; }
+		}
+		static void InstallCtorTrace()
+		{
+			static const UInt8 p0[6] = { 0x8B, 0x44, 0x24, 0x04, 0x85, 0xC0 };
+			static const UInt8 p1[7] = { 0x83, 0x7C, 0x24, 0x04, 0x00, 0x8B, 0xC1 };
+			DetourExact(0x00BD62E0, p0, 6, (void *)CtorStub0, 0);
+			DetourExact(0x00BFEF10, p1, 7, (void *)CtorStub1, 1);
+		}
+
 		static void Run()
 		{
 			__try
@@ -6773,6 +7080,10 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 			DumpFunction(0x0055ED60); Callers(0x0055ED60);
 			DumpFunction(0x01023580);
 			VtXrefs("hkbBehaviorGraph", 0x0112592C); VtXrefs("hkbCharacter", 0x01144360); VtXrefs("hkbBehaviorGraphData", 0x011401FC); VtXrefs("hkbCharacterData", 0x011467CC);
+			static const char * const rc[] = { "hkbBehaviorGraph", "hkbBehaviorGraphData", "hkbBehaviorGraphStringData", "hkbGenerator", "hkbStateMachine", "hkbStateMachineStateInfo",
+											   "hkbStateMachineTransitionInfo", "hkbClipGenerator", "hkbCharacter", "hkbCharacterData", "hkbCharacterStringData" };
+			for(int i = 0; i < (int)(sizeof(rc) / sizeof(rc[0])); ++i) DumpClass(rc[i]);
+			{ HANDLE mh = CreateThread(NULL, 0, MapThread, NULL, 0, NULL); if(mh) CloseHandle(mh); }
 			Line("end (%d lines)", g_lines);
 		}
 		static DWORD WINAPI Thread(LPVOID)
@@ -7906,7 +8217,7 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 				LoadConfig();
 				NordicSettings::Refresh();
 				if(g_cfg.behaviorTrace) BhvScan::InstallTrace();
-				if(g_cfg.behaviorVtable) BhvScan::InstallVtables();
+				if(g_cfg.behaviorVtable) { BhvScan::InstallVtables(); BhvScan::InstallCtorTrace(); }
 				if(g_cfg.behaviorScan) { HANDLE bh = CreateThread(NULL, 0, BhvScan::Thread, NULL, 0, NULL); if(bh) CloseHandle(bh); }
 				
 				{

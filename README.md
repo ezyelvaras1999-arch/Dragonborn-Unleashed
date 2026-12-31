@@ -67,3 +67,9 @@ No KHA-OS, carrega numa ação de tecla (por exemplo "Tecla do lock") e prime a 
 - O trace por desvio das duas funcoes do zip H nao foi chamado ao carregar um save (nao carregam behaviors): `BehaviorTrace` passa a 0 por omissao.
 - O scan procura agora quem usa `hk_2010.2.0-r1`, `strPlayerCharacterBehavior1stPGraph`, `behaviorFilenames`, `behaviorPath` e `Behaviors` (codigo e ponteiros em dados) e as funcoes que escrevem as vtables de `hkbBehaviorGraph`, `hkbCharacter`, `hkbBehaviorGraphData` e `hkbCharacterData` (construtoras provaveis).
 - `BehaviorVtable=1`: troca, nas vtables dessas 4 classes, os ponteiros das funcoes por um desvio que so regista (2 primeiras chamadas de cada slot com `this` e retorno, mais um resumo de chamadas a cada 5 s) e continua com a funcao original. Nao altera o codigo das funcoes. Linhas `vtable-trace:` no log. 0 desliga.
+
+## Behavior - estrutura das classes e mapa dos grafos (zip J, so leitura)
+- O scan despeja agora a reflexao Havok guardada no `TESV.exe` (linhas `behavior-scan: reflection:`): nomes, tipos e offsets dos campos de `hkbBehaviorGraph`, `hkbBehaviorGraphData`, `hkbBehaviorGraphStringData`, `hkbStateMachine` (+ StateInfo/TransitionInfo), `hkbClipGenerator`, `hkbCharacter`, `hkbCharacterData`.
+- Mapa dos grafos vivos (linhas `graph:` e `tree:`): usa as instancias de `hkbBehaviorGraph` apanhadas pelo trace da vtable; escreve nome, eventos, variaveis e a arvore de geradores/maquinas de estado (so leitura, depois de carregar um save).
+- Com `BehaviorVtable=1` instala tambem um trace so de registo nas construtoras `00BD62E0` (hkbBehaviorGraphData) e `00BFEF10` (hkbCharacterData); linhas `behavior-trace: ctor`. Se o inicio da funcao nao for o esperado, nao instala.
+- Nenhuma chave nova no ini. Limite do log do scan subiu para 1500 linhas.
