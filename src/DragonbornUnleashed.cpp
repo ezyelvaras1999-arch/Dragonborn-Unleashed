@@ -6745,7 +6745,6 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 		struct HkMem { char name[48]; UInt32 cls; UInt8 type, sub; INT16 carr; UInt16 flags, off; };
 		struct HkCls { char name[64]; UInt32 addr; };
 		static HkCls g_hk[80]; static int g_nhk = 0; static int g_stride = 0;
-		static UInt32 g_graphThis[12]; static int g_ngraph = 0;
 
 		static bool Rd(UInt32 a, UInt32 & v) { __try { v = *(const UInt32 *)a; return true; } __except(EXCEPTION_EXECUTE_HANDLER) { v = 0; return false; } }
 		static bool RdS(UInt32 a, char * out, int cap)
