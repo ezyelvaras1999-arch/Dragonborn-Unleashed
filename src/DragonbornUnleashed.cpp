@@ -6368,7 +6368,7 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 	{
 		struct Sec { UInt8 * b; DWORD size; DWORD ch; char name[9]; };
 		static Sec g_sec[24]; static int g_nsec = 0; static int g_lines = 0;
-		static const int kMaxLines = 1500;
+		static const int kMaxLines = 2200;
 
 		static void Line(const char * fmt, ...)
 		{
@@ -6664,15 +6664,15 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 		static UInt32 g_slotOrig[4 * 64];
 		static const char * g_slotCls[4] = { "hkbBehaviorGraph", "hkbCharacter", "hkbBehaviorGraphData", "hkbCharacterData" };
 		static int g_slotN[4] = { 0, 0, 0, 0 };
-		static UInt32 g_graphThis[12]; static volatile LONG g_ngraph = 0;
+		static UInt32 g_graphThis[48]; static volatile LONG g_ngraph = 0;
 		static void __cdecl SlotLog(int id, UInt32 ecx, UInt32 sp)
 		{
 			InterlockedIncrement(&g_slotCount[id]);
-			if(id < 64 && g_ngraph < 12)		// guarda ate 12 instancias distintas de hkbBehaviorGraph (para o mapa da zip J)
+			if(id < 64 && g_ngraph < 48)		// guarda ate 12 instancias distintas de hkbBehaviorGraph (para o mapa da zip J)
 			{
 				bool have = false; const LONG n = g_ngraph;
 				for(LONG i = 0; i < n; ++i) if(g_graphThis[i] == ecx) { have = true; break; }
-				if(!have && ecx > 0x10000 && g_ngraph < 12) { g_graphThis[g_ngraph] = ecx; InterlockedIncrement(&g_ngraph); }
+				if(!have && ecx > 0x10000 && g_ngraph < 48) { g_graphThis[g_ngraph] = ecx; InterlockedIncrement(&g_ngraph); }
 			}
 			if(g_slotLogged[id] >= 2) return;
 			++g_slotLogged[id];
@@ -6948,20 +6948,101 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 		{
 			static const DWORD waits[5] = { 15000, 40000, 60000, 120000, 240000 };
 			char seen[8][64]; int ns = 0; int printed = 0; int listed = 0;
-			for(int pass = 0; pass < 5 && printed < 3; ++pass)
+			for(int pass = 0; pass < 5; ++pass)
 			{
 				Sleep(waits[pass]);
 				const int n = g_ngraph;
-				for(int i = 0; i < n && i < 12; ++i)
+				for(int i = 0; i < n && i < 48; ++i)
 				{
 					char nm[64]; if(!GraphName(g_graphThis[i], nm, sizeof(nm))) continue;
 					if(i >= listed) Line("graph: captured #%d %08X name '%s'", i, (unsigned)g_graphThis[i], nm);
 					bool dup = false; for(int k = 0; k < ns; ++k) if(strcmp(seen[k], nm) == 0) dup = true;
-					if((dup && nm[0]) || printed >= 3 || ns >= 8) continue;
-					strcpy_s(seen[ns++], 64, nm);
-					GraphMap(g_graphThis[i]); ++printed;
+					(void)dup; (void)seen; (void)ns;
 				}
 				listed = n;
+			}
+			return 0;
+		}
+
+		// ---- zip L: leitura periodica de variaveis dos grafos (so leitura) ----
+		static const char * const kWatch[] = { "IsPlayer", "iIsPlayer", "SpeedSampled", "Direction", "IsSneaking", "iIsInSneak", "bSprintOK", "iSyncSprintState", "IsDodging", "DodgeID", "DodgeSpeed", "IsFirstPerson", "TurnDelta" };
+		static const int kNW = 13;
+		struct Watch { UInt32 g; char name[48]; int idx[13]; UInt32 last[13]; bool have[13]; int playerVar; int lines; bool resolved; };
+		static Watch g_w[48]; static int g_nw = 0; static int g_watchLines = 0;
+		static int VarIndex(UInt32 g, const char * want)
+		{
+			const UInt32 gc = ClassAddr("hkbBehaviorGraph"), dc = ClassAddr("hkbBehaviorGraphData"), sc = ClassAddr("hkbBehaviorGraphStringData");
+			HkMem m; UInt32 data = 0, sd = 0, ap = 0, sz = 0;
+			if(!gc || !dc || !sc) return -1;
+			if(!FindMember(gc, "data", m) || !Rd(g + m.off, data) || !data) return -1;
+			if(!FindMember(dc, "stringData", m) || !Rd(data + m.off, sd) || !sd) return -1;
+			if(!FindMember(sc, "variableNames", m)) return -1;
+			if(!Rd(sd + m.off, ap) || !Rd(sd + m.off + 4, sz)) return -1;
+			sz &= 0x3FFFFFFF;
+			for(UInt32 i = 0; i < sz && i < 2000; ++i) { char s[80]; if(StrPtr(ap + 4 * i, s, sizeof(s)) && strcmp(s, want) == 0) return (int)i; }
+			return -1;
+		}
+		static bool WordValue(UInt32 g, int idx, UInt32 & out)
+		{
+			const UInt32 gc = ClassAddr("hkbBehaviorGraph"), vc = ClassAddr("hkbVariableValueSet");
+			HkMem m; UInt32 vs = 0, ap = 0, sz = 0;
+			if(!gc || !vc || idx < 0) return false;
+			if(!FindMember(gc, "variableValueSet", m) || !Rd(g + m.off, vs) || !vs) return false;
+			if(!FindMember(vc, "wordVariableValues", m)) return false;
+			if(!Rd(vs + m.off, ap) || !Rd(vs + m.off + 4, sz)) return false;
+			sz &= 0x3FFFFFFF;
+			if(!ap || (UInt32)idx >= sz) return false;
+			return Rd(ap + 4 * idx, out);
+		}
+		static void FmtVal(UInt32 v, char * out, int cap)
+		{
+			float f; memcpy(&f, &v, 4);
+			const int iv = (int)v;
+			if(iv > -100000 && iv < 100000) sprintf_s(out, cap, "%d", iv);
+			else sprintf_s(out, cap, "%.3f", f);
+		}
+		static DWORD WINAPI WatchThread(LPVOID)
+		{
+			Sleep(30000);
+			for(int it = 0; it < 3000 && g_watchLines < 500; ++it)
+			{
+				Sleep(400);
+				const int n = g_ngraph;
+				for(int i = 0; i < n && i < 48; ++i)
+				{
+					const UInt32 g = g_graphThis[i];
+					Watch * w = NULL;
+					for(int k = 0; k < g_nw; ++k) if(g_w[k].g == g) { w = &g_w[k]; break; }
+					char nm[64];
+					if(!GraphName(g, nm, sizeof(nm))) continue;
+					if(!w)
+					{
+						if(g_nw >= 48) continue;
+						w = &g_w[g_nw++]; memset(w, 0, sizeof(*w)); w->g = g; strncpy_s(w->name, sizeof(w->name), nm, _TRUNCATE); w->playerVar = -1;
+						int found = 0;
+						for(int v = 0; v < kNW; ++v) { w->idx[v] = VarIndex(g, kWatch[v]); if(w->idx[v] >= 0) ++found; }
+						if(w->idx[0] >= 0) w->playerVar = 0; else if(w->idx[1] >= 0) w->playerVar = 1;
+						w->resolved = true;
+						_MESSAGE("behavior-watch: graph %08X '%s': %d watched variable(s) found%s", (unsigned)g, w->name, found, w->playerVar >= 0 ? " (has player flag)" : "");
+					}
+					else if(strcmp(w->name, nm) != 0) continue;
+					if(w->lines >= 60) continue;
+					if(w->playerVar >= 0) { UInt32 pv = 0; if(!WordValue(g, w->idx[w->playerVar], pv) || pv == 0) continue; }
+					char buf[360]; int b = 0; bool changed = false;
+					for(int v = 2; v < kNW; ++v)
+					{
+						if(w->idx[v] < 0) continue;
+						UInt32 val = 0; if(!WordValue(g, w->idx[v], val)) continue;
+						if(!w->have[v] || w->last[v] != val)
+						{
+							char f0[24], f1[24]; FmtVal(w->last[v], f0, sizeof(f0)); FmtVal(val, f1, sizeof(f1));
+							if(w->have[v]) b += sprintf_s(buf + b, sizeof(buf) - b, "%s%s %s->%s", b ? " | " : "", kWatch[v], f0, f1);
+							else b += sprintf_s(buf + b, sizeof(buf) - b, "%s%s=%s", b ? " | " : "", kWatch[v], f1);
+							w->last[v] = val; w->have[v] = true; changed = true;
+						}
+					}
+					if(changed && b > 0) { ++w->lines; ++g_watchLines; _MESSAGE("behavior-watch: %s %08X %s", w->name, (unsigned)g, buf); }
+				}
 			}
 			return 0;
 		}
@@ -7093,7 +7174,9 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 			static const char * const rc[] = { "hkbBehaviorGraph", "hkbBehaviorGraphData", "hkbBehaviorGraphStringData", "hkbGenerator", "hkbStateMachine", "hkbStateMachineStateInfo",
 											   "hkbStateMachineTransitionInfo", "hkbClipGenerator", "hkbCharacter", "hkbCharacterData", "hkbCharacterStringData" };
 			for(int i = 0; i < (int)(sizeof(rc) / sizeof(rc[0])); ++i) DumpClass(rc[i]);
+			{ static const UInt32 lf[4] = { 0x00D69C90, 0x00DCB860, 0x00DFBF10, 0x00E771C0 }; for(int i = 0; i < 4; ++i) { DumpFunction(lf[i]); Callers(lf[i]); } }
 			{ HANDLE mh = CreateThread(NULL, 0, MapThread, NULL, 0, NULL); if(mh) CloseHandle(mh); }
+			{ HANDLE wh = CreateThread(NULL, 0, WatchThread, NULL, 0, NULL); if(wh) CloseHandle(wh); }
 			Line("end (%d lines)", g_lines);
 		}
 		static DWORD WINAPI Thread(LPVOID)

@@ -78,3 +78,9 @@ No KHA-OS, carrega numa ação de tecla (por exemplo "Tecla do lock") e prime a 
 - A reflexao Havok usa nomes de campos sem `m_` (`name`, `rootGenerator`...): corrigida a deteccao do tamanho da entrada e os nomes procurados. Passa a despejar tambem bytes brutos de 3 classes para confirmar o formato.
 - Despeja a funcao `00DFA120` (a que cria `hkbBehaviorGraphData`, provavel carregador de behaviors) e a que contem `00BD43C2` (cria `hkbCharacterData`), com os seus chamadores.
 - O trace das construtoras (zip J) ficou desligado: ja sabemos quem as chama.
+
+## Behavior - leitura de variaveis dos grafos (zip L, so leitura)
+- Guarda ate 48 instancias de grafos (antes 12) e lista os nomes (`graph: captured`).
+- A cada 0,4 s (30 s apos o arranque, ate ~20 min) le variaveis dos grafos (`SpeedSampled`, `Direction`, `IsSneaking`, `bSprintOK`, `IsDodging`, `DodgeID`, `DodgeSpeed`...) e escreve so as mudancas (`behavior-watch:`). Se o grafo tem `IsPlayer`/`iIsPlayer`, so regista o do jogador. Limite 500 linhas.
+- Despeja tambem as outras 4 funcoes que usam a versao Havok (00D69C90, 00DCB860, 00DFBF10, 00E771C0) com chamadores, para achar o carregador de behaviors.
+- Sem chaves novas no ini (usa `BehaviorScan`).
