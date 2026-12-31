@@ -212,6 +212,8 @@ namespace
 		int		behaviorScan;		// v0.38.0: 1 = procura (so leitura) as funcoes/vtables do behavior no TESV.exe e escreve no log
 		int		behaviorVtable;		// v0.40.0: 1 = trace pela vtable (troca de ponteiros) das classes hkb
 		int		behaviorTrace;		// v0.39.0: 1 = desvio de registo (nao altera nada) nas funcoes 004333E0 / 0055ED60
+		float	speedPercent;		// v0.38.0: SpeedMult base do jogador em % do valor do jogo (100 = nao mexe)
+		float	jumpBonus;			// v0.38.0: JumpingBonus base do jogador somado ao valor do jogo (0 = nao mexe)
 		int		softSelect;			// v0.36.0: escolha do soft target: 0 = intencao (cone), 1 = circulo (o mais perto), 2 = misto (circulo + preferencia pela intencao)
 		float	lockBowFollow;		// v0.36.0: frequencia (rad/s) do seguidor criticamente amortecido do corpo com o arco puxado (0 = antigo)
 		float	arrowSpeedMult;		// v0.35.0: multiplicador da velocidade das flechas/virotes (1 = vanilla)
@@ -428,6 +430,8 @@ namespace
 		{ "BehaviorScan",			'i', &g_cfg.behaviorScan,		1.0f },
 		{ "BehaviorTrace",			'i', &g_cfg.behaviorTrace,	0.0f },
 		{ "BehaviorVtable",		'i', &g_cfg.behaviorVtable,	1.0f },
+		{ "SpeedPercent",			'f', &g_cfg.speedPercent,		100.0f },
+		{ "JumpBonus",				'f', &g_cfg.jumpBonus,			0.0f },
 		{ "SoftSelect",			'i', &g_cfg.softSelect,		2.0f },
 		{ "LockBowFollow",			'f', &g_cfg.lockBowFollow,		18.0f },
 		{ "ArrowSpeedMult",		'f', &g_cfg.arrowSpeedMult,	1.0f },
@@ -6368,7 +6372,7 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 	{
 		struct Sec { UInt8 * b; DWORD size; DWORD ch; char name[9]; };
 		static Sec g_sec[24]; static int g_nsec = 0; static int g_lines = 0;
-		static const int kMaxLines = 2200;
+		static const int kMaxLines = 2600;
 
 		static void Line(const char * fmt, ...)
 		{
@@ -6664,15 +6668,15 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 		static UInt32 g_slotOrig[4 * 64];
 		static const char * g_slotCls[4] = { "hkbBehaviorGraph", "hkbCharacter", "hkbBehaviorGraphData", "hkbCharacterData" };
 		static int g_slotN[4] = { 0, 0, 0, 0 };
-		static UInt32 g_graphThis[48]; static volatile LONG g_ngraph = 0;
+		static UInt32 g_graphThis[96]; static volatile LONG g_ngraph = 0;
 		static void __cdecl SlotLog(int id, UInt32 ecx, UInt32 sp)
 		{
 			InterlockedIncrement(&g_slotCount[id]);
-			if(id < 64 && g_ngraph < 48)		// guarda ate 12 instancias distintas de hkbBehaviorGraph (para o mapa da zip J)
+			if(id < 64 && g_ngraph < 96)		// guarda ate 12 instancias distintas de hkbBehaviorGraph (para o mapa da zip J)
 			{
 				bool have = false; const LONG n = g_ngraph;
 				for(LONG i = 0; i < n; ++i) if(g_graphThis[i] == ecx) { have = true; break; }
-				if(!have && ecx > 0x10000 && g_ngraph < 48) { g_graphThis[g_ngraph] = ecx; InterlockedIncrement(&g_ngraph); }
+				if(!have && ecx > 0x10000 && g_ngraph < 96) { g_graphThis[g_ngraph] = ecx; InterlockedIncrement(&g_ngraph); }
 			}
 			if(g_slotLogged[id] >= 2) return;
 			++g_slotLogged[id];
@@ -6952,7 +6956,7 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 			{
 				Sleep(waits[pass]);
 				const int n = g_ngraph;
-				for(int i = 0; i < n && i < 48; ++i)
+				for(int i = 0; i < n && i < 96; ++i)
 				{
 					char nm[64]; if(!GraphName(g_graphThis[i], nm, sizeof(nm))) continue;
 					if(i >= listed) Line("graph: captured #%d %08X name '%s'", i, (unsigned)g_graphThis[i], nm);
@@ -6968,7 +6972,7 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 		static const char * const kWatch[] = { "IsPlayer", "iIsPlayer", "SpeedSampled", "Direction", "IsSneaking", "iIsInSneak", "bSprintOK", "iSyncSprintState", "IsDodging", "DodgeID", "DodgeSpeed", "IsFirstPerson", "TurnDelta" };
 		static const int kNW = 13;
 		struct Watch { UInt32 g; char name[48]; int idx[13]; UInt32 last[13]; bool have[13]; int playerVar; int lines; bool resolved; };
-		static Watch g_w[48]; static int g_nw = 0; static int g_watchLines = 0;
+		static Watch g_w[96]; static int g_nw = 0; static int g_watchLines = 0;
 		static int VarIndex(UInt32 g, const char * want)
 		{
 			const UInt32 gc = ClassAddr("hkbBehaviorGraph"), dc = ClassAddr("hkbBehaviorGraphData"), sc = ClassAddr("hkbBehaviorGraphStringData");
@@ -7001,14 +7005,53 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 			if(iv > -100000 && iv < 100000) sprintf_s(out, cap, "%d", iv);
 			else sprintf_s(out, cap, "%.3f", f);
 		}
+		static bool WordFromSet(UInt32 vs, int idx, UInt32 & out)
+		{
+			const UInt32 vc = ClassAddr("hkbVariableValueSet"); HkMem m; UInt32 ap = 0, sz = 0;
+			if(!vs || !vc || idx < 0 || !FindMember(vc, "wordVariableValues", m)) return false;
+			if(!Rd(vs + m.off, ap) || !Rd(vs + m.off + 4, sz)) return false;
+			sz &= 0x3FFFFFFF;
+			return ap && (UInt32)idx < sz && Rd(ap + 4 * idx, out);
+		}
+		static void DiagSet(const char * label, UInt32 vs, int pidx)
+		{
+			const UInt32 vc = ClassAddr("hkbVariableValueSet"); HkMem m; UInt32 ap = 0, sz = 0, v = 0; char rn[80] = "-", hx[100];
+			if(vs) RttiName(vs, rn, sizeof(rn));
+			Hex(vs, 16, hx, sizeof(hx));
+			if(vc && vs && FindMember(vc, "wordVariableValues", m)) { Rd(vs + m.off, ap); Rd(vs + m.off + 4, sz); sz &= 0x3FFFFFFF; }
+			const bool ok = (pidx >= 0) && WordFromSet(vs, pidx, v);
+			_MESSAGE("behavior-watch: diag   %s set %08X (%s) | words %u at %08X | bytes %s| player var value %s%d", label, (unsigned)vs, rn, (unsigned)sz, (unsigned)ap, hx, ok ? "" : "n/a ", ok ? (int)v : -1);
+		}
+		static void DiagGraph(UInt32 g)
+		{
+			const UInt32 gc = ClassAddr("hkbBehaviorGraph"), dc = ClassAddr("hkbBehaviorGraphData"); HkMem m; UInt32 vs = 0, data = 0, ivs = 0, rg = 0;
+			char nm[64] = ""; GraphName(g, nm, sizeof(nm));
+			if(!gc || !dc) return;
+			if(FindMember(gc, "variableValueSet", m)) Rd(g + m.off, vs);
+			if(FindMember(gc, "data", m)) Rd(g + m.off, data);
+			if(FindMember(gc, "rootGeneratorClone", m)) Rd(g + m.off, rg);
+			if(data && FindMember(dc, "variableInitialValues", m)) Rd(data + m.off, ivs);
+			int pidx = VarIndex(g, "IsPlayer"); if(pidx < 0) pidx = VarIndex(g, "iIsPlayer");
+			_MESSAGE("behavior-watch: diag graph %08X '%s' | data %08X | rootGeneratorClone %08X | player var index %d", (unsigned)g, nm, (unsigned)data, (unsigned)rg, pidx);
+			DiagSet("live   ", vs, pidx); DiagSet("initial", ivs, pidx);
+		}
 		static DWORD WINAPI WatchThread(LPVOID)
 		{
 			Sleep(30000);
 			for(int it = 0; it < 3000 && g_watchLines < 500; ++it)
 			{
 				Sleep(400);
+				if(it == 5 || it == 400)
+				{
+					int shown = 0;
+					for(int i = 0; i < g_ngraph && i < 96 && shown < 4; ++i)
+					{
+						char nm[64]; if(!GraphName(g_graphThis[i], nm, sizeof(nm))) continue;
+						if(strstr(nm, "MT_Behavior") || strstr(nm, "1HM_Locomotion") || strstr(nm, "SprintBehavior") || strstr(nm, "HorseBehavior")) { DiagGraph(g_graphThis[i]); ++shown; }
+					}
+				}
 				const int n = g_ngraph;
-				for(int i = 0; i < n && i < 48; ++i)
+				for(int i = 0; i < n && i < 96; ++i)
 				{
 					const UInt32 g = g_graphThis[i];
 					Watch * w = NULL;
@@ -7017,7 +7060,7 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 					if(!GraphName(g, nm, sizeof(nm))) continue;
 					if(!w)
 					{
-						if(g_nw >= 48) continue;
+						if(g_nw >= 96) continue;
 						w = &g_w[g_nw++]; memset(w, 0, sizeof(*w)); w->g = g; strncpy_s(w->name, sizeof(w->name), nm, _TRUNCATE); w->playerVar = -1;
 						int found = 0;
 						for(int v = 0; v < kNW; ++v) { w->idx[v] = VarIndex(g, kWatch[v]); if(w->idx[v] >= 0) ++found; }
@@ -8298,6 +8341,68 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 	};
 	InputSink g_sink;
 
+	// v0.38.0: velocidade de movimento e salto do jogador por valores do actor (SpeedMult 30, JumpingBonus 62), sem behaviors.
+	// Chama a vtable do ActorValueOwner (jogador + 0x60): slot 3 = GetActorValueBase, slot 4 = SetActorValueBase.
+	// O valor original e reposto antes de gravar o save (mensagem SaveGame) para o save ficar limpo se o mod for retirado.
+	namespace AvMod
+	{
+		static const UInt32 kSpeedMult = 30, kJumpBonus = 62;
+		static bool g_have = false; static float g_orig[2] = { 0, 0 }, g_last[2] = { 0, 0 };
+		static volatile LONG g_holdUntil = 0; static bool g_logged = false; static int g_logN = 0;
+		typedef float (__fastcall * GetBaseFn)(void * self, void * edx, UInt32 av);
+		typedef void (__fastcall * SetBaseFn)(void * self, void * edx, UInt32 av, float v);
+		static bool Fns(GetBaseFn & gb, SetBaseFn & sb, void *& self)
+		{
+			PlayerCharacter * pc = Engine::Player();
+			if(!pc) return false;
+			self = (void *)((UInt32)pc + 0x60);
+			UInt32 vt = 0, f3 = 0, f4 = 0;
+			__try { vt = *(const UInt32 *)self; f3 = *(const UInt32 *)(vt + 12); f4 = *(const UInt32 *)(vt + 16); } __except(EXCEPTION_EXECUTE_HANDLER) { return false; }
+			if(f3 < 0x00401000 || f3 >= 0x0106B000 || f4 < 0x00401000 || f4 >= 0x0106B000) return false;
+			if(!g_logged) { g_logged = true; _MESSAGE("movement-values: ActorValueOwner vtable %08X | GetBase %08X | SetBase %08X", (unsigned)vt, (unsigned)f3, (unsigned)f4); }
+			gb = (GetBaseFn)f3; sb = (SetBaseFn)f4;
+			return true;
+		}
+		static void Restore()
+		{
+			if(!g_have) return;
+			GetBaseFn gb; SetBaseFn sb; void * self;
+			if(Fns(gb, sb, self))
+			{
+				__try { sb(self, NULL, kSpeedMult, g_orig[0]); sb(self, NULL, kJumpBonus, g_orig[1]); if(g_logN++ < 20) _MESSAGE("movement-values: restored the game values (speed %.1f, jump %.1f)", g_orig[0], g_orig[1]); }
+				__except(EXCEPTION_EXECUTE_HANDLER) { _MESSAGE("movement-values: exception while restoring"); }
+			}
+			g_have = false;
+		}
+		static void Tick()
+		{
+			if(!g_gameLive || GetTickCount() < (DWORD)g_holdUntil) return;
+			const bool active = fabsf(g_cfg.speedPercent - 100.0f) > 0.01f || fabsf(g_cfg.jumpBonus) > 0.001f;
+			if(!active) { Restore(); return; }
+			GetBaseFn gb; SetBaseFn sb; void * self;
+			if(!Fns(gb, sb, self)) return;
+			__try
+			{
+				const UInt32 ids[2] = { kSpeedMult, kJumpBonus };
+				const float want[2] = { 0, 0 };
+				(void)want;
+				for(int i = 0; i < 2; ++i)
+				{
+					const float cur = gb(self, NULL, ids[i]);
+					if(!g_have || fabsf(cur - g_last[i]) > 0.01f) g_orig[i] = cur;		// primeira vez, ou outro mod mudou o valor
+					const float target = (i == 0) ? g_orig[0] * g_cfg.speedPercent / 100.0f : g_orig[1] + g_cfg.jumpBonus;
+					if(fabsf(cur - target) > 0.01f) sb(self, NULL, ids[i], target);
+					g_last[i] = target;
+				}
+				if(!g_have) { g_have = true; if(g_logN++ < 20) _MESSAGE("movement-values: original speed %.1f jump %.1f -> speed %.1f jump %.1f", g_orig[0], g_orig[1], g_last[0], g_last[1]); }
+			}
+			__except(EXCEPTION_EXECUTE_HANDLER) { _MESSAGE("movement-values: exception while applying - disabled"); g_cfg.speedPercent = 100.0f; g_cfg.jumpBonus = 0.0f; g_have = false; }
+		}
+		static DWORD WINAPI Thread(LPVOID) { for(;;) { Sleep(500); Tick(); } }
+		static void BeforeSave() { Restore(); g_holdUntil = (LONG)(GetTickCount() + 2000); }
+		static void Forget() { g_have = false; }
+	}
+
 	void OnMessage(SKSEMessagingInterface::Message * message)
 	{
 		if(!message) return;
@@ -8317,6 +8422,7 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 					const bool ok = DU_StartMovement();
 					_MESSAGE("movement/camera module: %s", ok ? "installed" : "NOT installed");
 				}
+				{ HANDLE ah = CreateThread(NULL, 0, AvMod::Thread, NULL, 0, NULL); if(ah) CloseHandle(ah); }
 				KtResolveMod();
 				EnvResolveMod();
 				KtInstall();
@@ -8325,7 +8431,12 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 				if(g_hitEventDispatcher) { g_hitEventDispatcher->AddEventSink(&g_hitSink); _MESSAGE("hit events: listening (LockPriority=%d)", g_cfg.lockPriority); }
 				break;
 
+			case SKSEMessagingInterface::kMessage_SaveGame:
+				AvMod::BeforeSave();
+				break;
+
 			case SKSEMessagingInterface::kMessage_PreLoadGame:
+				AvMod::Forget();
 				g_gameLive = 0;
 				DU_MoveClearInput();		// teclas "presas" de um jogo anterior
 				g_envFilterReset = 1;

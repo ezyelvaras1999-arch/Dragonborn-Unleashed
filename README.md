@@ -84,3 +84,7 @@ No KHA-OS, carrega numa ação de tecla (por exemplo "Tecla do lock") e prime a 
 - A cada 0,4 s (30 s apos o arranque, ate ~20 min) le variaveis dos grafos (`SpeedSampled`, `Direction`, `IsSneaking`, `bSprintOK`, `IsDodging`, `DodgeID`, `DodgeSpeed`...) e escreve so as mudancas (`behavior-watch:`). Se o grafo tem `IsPlayer`/`iIsPlayer`, so regista o do jogador. Limite 500 linhas.
 - Despeja tambem as outras 4 funcoes que usam a versao Havok (00D69C90, 00DCB860, 00DFBF10, 00E771C0) com chamadores, para achar o carregador de behaviors.
 - Sem chaves novas no ini (usa `BehaviorScan`).
+
+## Velocidade e salto do jogador + diagnostico de variaveis (zip M)
+- `SpeedPercent` (ini e KHA-OS, pagina Movimento): `SpeedMult` base do jogador em % do valor do jogo (indice 30; 100 = nao mexe). `JumpBonus`: soma ao `JumpingBonus` base (indice 62; 0 = nao mexe). Usa `SetActorValueBase` pela vtable do `ActorValueOwner` (jogador + 0x60). O valor original e guardado, reposto ao voltar a 100/0, e reposto antes de cada gravacao do save (mensagem SaveGame) para o save ficar limpo. Se outro mod mudar o valor, o original e relido. Linhas `movement-values:` no log. Afecta andar, correr e sprint por igual (por marcha precisa de behaviors).
+- Diagnostico (so leitura): `behavior-watch: diag` mostra onde estao os valores das variaveis do grafo (conjunto vivo e inicial) e o valor de `IsPlayer`. Captura ate 96 grafos.
