@@ -447,7 +447,7 @@ inline const std::vector<MenuItem> & Items()
     add({ 1, kToggle, Tr("Shot prediction", "Previsao do disparo", "Prediccion del disparo"), "DragonbornUnleashed", "PredictEnabled", 0, 1, 1, 1, nullptr, nullptr, 0, kActNone }, 3);
     add({ 1, kFloat, Tr("Prediction strength (%)", "Forca da previsao (%)", "Fuerza de prediccion (%)"), "DragonbornUnleashed", "PredictStrength", 0.0000f, 200.0000f, 5.0000f, 100.0000f, "%.0f", nullptr, 0, kActNone }, 3);
     add({ 2, kFloat, Tr("Player speed (% of game)", "Velocidade do jogador (% do jogo)", "Velocidad del jugador (% del juego)"), "DragonbornUnleashed", "SpeedPercent", 50.0000f, 150.0000f, 5.0000f, 100.0000f, "%.0f%%", nullptr, 0, kActNone }, 1);
-    add({ 2, kFloat, Tr("Jump bonus (0 = game)", "Bonus de salto (0 = jogo)", "Bonus de salto (0 = juego)"), "DragonbornUnleashed", "JumpBonus", -50.0000f, 100.0000f, 5.0000f, 0.0000f, "%.0f", nullptr, 0, kActNone }, 1);
+    add({ 2, kFloat, Tr("Jump bonus (0 = game)", "Bonus de salto (0 = jogo)", "Bonus de salto (0 = juego)"), "DragonbornUnleashed", "PlayerJumpBonus", -50.0000f, 100.0000f, 5.0000f, 0.0000f, "%.0f", nullptr, 0, kActNone }, 1);
     add({ 2, kToggle, Tr("Directional movement", "Movimento direcional", "Movimiento direccional"), "DragonbornUnleashed", "MoveRemap", 0, 1, 1, 1, nullptr, nullptr, 0, kActNone }, 0);
     add({ 2, kToggle, Tr("Sensors enabled", "Sensores ligados", "Sensores activos"), "DragonbornUnleashed", "EnvProbe", 0, 1, 1, 1, nullptr, nullptr, 0, kActNone }, 1);
     add({ 2, kChoice, Tr("Sensor performance", "Desempenho dos sensores", "Rendimiento de sensores"), "DragonbornUnleashed", "EnvPerformance", 0, 2, 1, 2, nullptr, ChoicesPerf(), 3, kActNone }, 1);

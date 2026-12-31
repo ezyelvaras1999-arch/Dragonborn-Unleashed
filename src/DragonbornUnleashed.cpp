@@ -213,7 +213,7 @@ namespace
 		int		behaviorVtable;		// v0.40.0: 1 = trace pela vtable (troca de ponteiros) das classes hkb
 		int		behaviorTrace;		// v0.39.0: 1 = desvio de registo (nao altera nada) nas funcoes 004333E0 / 0055ED60
 		float	speedPercent;		// v0.38.0: SpeedMult base do jogador em % do valor do jogo (100 = nao mexe)
-		float	jumpBonus;			// v0.38.0: JumpingBonus base do jogador somado ao valor do jogo (0 = nao mexe)
+		float	playerJumpBonus;	// v0.38.0: JumpingBonus base do jogador somado ao valor do jogo (0 = nao mexe)
 		int		softSelect;			// v0.36.0: escolha do soft target: 0 = intencao (cone), 1 = circulo (o mais perto), 2 = misto (circulo + preferencia pela intencao)
 		float	lockBowFollow;		// v0.36.0: frequencia (rad/s) do seguidor criticamente amortecido do corpo com o arco puxado (0 = antigo)
 		float	arrowSpeedMult;		// v0.35.0: multiplicador da velocidade das flechas/virotes (1 = vanilla)
@@ -431,7 +431,7 @@ namespace
 		{ "BehaviorTrace",			'i', &g_cfg.behaviorTrace,	0.0f },
 		{ "BehaviorVtable",		'i', &g_cfg.behaviorVtable,	1.0f },
 		{ "SpeedPercent",			'f', &g_cfg.speedPercent,		100.0f },
-		{ "JumpBonus",				'f', &g_cfg.jumpBonus,			0.0f },
+		{ "PlayerJumpBonus",		'f', &g_cfg.playerJumpBonus,	0.0f },
 		{ "SoftSelect",			'i', &g_cfg.softSelect,		2.0f },
 		{ "LockBowFollow",			'f', &g_cfg.lockBowFollow,		18.0f },
 		{ "ArrowSpeedMult",		'f', &g_cfg.arrowSpeedMult,	1.0f },
@@ -8377,7 +8377,7 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 		static void Tick()
 		{
 			if(!g_gameLive || GetTickCount() < (DWORD)g_holdUntil) return;
-			const bool active = fabsf(g_cfg.speedPercent - 100.0f) > 0.01f || fabsf(g_cfg.jumpBonus) > 0.001f;
+			bool active = fabsf(g_cfg.speedPercent - 100.0f) > 0.01f || fabsf(g_cfg.playerJumpBonus) > 0.001f;
 			if(!active) { Restore(); return; }
 			GetBaseFn gb; SetBaseFn sb; void * self;
 			if(!Fns(gb, sb, self)) return;
@@ -8390,13 +8390,13 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 				{
 					const float cur = gb(self, NULL, ids[i]);
 					if(!g_have || fabsf(cur - g_last[i]) > 0.01f) g_orig[i] = cur;		// primeira vez, ou outro mod mudou o valor
-					const float target = (i == 0) ? g_orig[0] * g_cfg.speedPercent / 100.0f : g_orig[1] + g_cfg.jumpBonus;
+					float target = (i == 0) ? g_orig[0] * g_cfg.speedPercent / 100.0f : g_orig[1] + g_cfg.playerJumpBonus;
 					if(fabsf(cur - target) > 0.01f) sb(self, NULL, ids[i], target);
 					g_last[i] = target;
 				}
 				if(!g_have) { g_have = true; if(g_logN++ < 20) _MESSAGE("movement-values: original speed %.1f jump %.1f -> speed %.1f jump %.1f", g_orig[0], g_orig[1], g_last[0], g_last[1]); }
 			}
-			__except(EXCEPTION_EXECUTE_HANDLER) { _MESSAGE("movement-values: exception while applying - disabled"); g_cfg.speedPercent = 100.0f; g_cfg.jumpBonus = 0.0f; g_have = false; }
+			__except(EXCEPTION_EXECUTE_HANDLER) { _MESSAGE("movement-values: exception while applying - disabled"); g_cfg.speedPercent = 100.0f; g_cfg.playerJumpBonus = 0.0f; g_have = false; }
 		}
 		static DWORD WINAPI Thread(LPVOID) { for(;;) { Sleep(500); Tick(); } }
 		static void BeforeSave() { Restore(); g_holdUntil = (LONG)(GetTickCount() + 2000); }
