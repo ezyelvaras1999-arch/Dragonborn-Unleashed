@@ -6768,7 +6768,7 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 			for(int c = 0; c < 3; ++c)
 			{
 				bool ok = true;
-				for(int i = 0; i < cnt && ok; ++i) { UInt32 np = 0; char s[8]; if(!Rd(mp + i * cand[c], np) || !RdS(np, s, 8) || s[0] != 'm' || s[1] != '_') ok = false; }
+				for(int i = 0; i < cnt && ok; ++i) { UInt32 np = 0; char s[8]; if(!Rd(mp + i * cand[c], np) || !RdS(np, s, 8) || !((s[0] >= 'a' && s[0] <= 'z') || (s[0] >= 'A' && s[0] <= 'Z')) || s[1] == 0) ok = false; }
 				if(ok) return cand[c];
 			}
 			return 0;
@@ -6830,6 +6830,15 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 			UInt32 sz = 0, nm = 0, par = 0; Rd(ca + 8, sz); Rd(ca + 28, nm); Rd(ca + 4, par);
 			char pn[64] = ""; if(par) { UInt32 np = 0; if(Rd(par, np)) RdS(np, pn, sizeof(pn)); }
 			Line("reflection: class %s at %08X | parent %s | size %u | %u own members | stride %d", name, (unsigned)ca, pn[0] ? pn : "-", (unsigned)sz, (unsigned)nm, g_stride);
+			{
+				static int rawN = 0;
+				if(rawN < 3)
+				{
+					++rawN; UInt32 mp = 0; Rd(ca + 24, mp); char h1[200], h2[260];
+					Hex(ca, 36, h1, sizeof(h1)); Hex(mp, 72, h2, sizeof(h2));
+					Line("  raw class: %s", h1); Line("  raw members (first 72 bytes at %08X): %s", (unsigned)mp, h2);
+				}
+			}
 			char buf[380]; int w = 0, per = 0;
 			for(int i = 0; i < (int)nm && i < 60; ++i)
 			{
@@ -6869,9 +6878,9 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 			char nm[100] = "", an[100] = ""; HkMem m;
 			if(ca)
 			{
-				if(FindMember(ca, "m_name", m)) StrPtr(obj + m.off, nm, sizeof(nm));
-				if(FindMember(ca, "m_animationName", m)) StrPtr(obj + m.off, an, sizeof(an));
-				else if(FindMember(ca, "m_behaviorName", m)) StrPtr(obj + m.off, an, sizeof(an));
+				if(FindMember(ca, "name", m)) StrPtr(obj + m.off, nm, sizeof(nm));
+				if(FindMember(ca, "animationName", m)) StrPtr(obj + m.off, an, sizeof(an));
+				else if(FindMember(ca, "behaviorName", m)) StrPtr(obj + m.off, an, sizeof(an));
 			}
 			++g_treeLines;
 			Line("tree: %*s%s '%s'%s%s%s (%s) @%08X", depth * 2, "", rn, nm, an[0] ? " -> '" : "", an, an[0] ? "'" : "", via, (unsigned)obj);
@@ -6912,18 +6921,18 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 			UInt32 vt = 0; if(!Rd(g, vt) || vt != 0x0112592C) return;
 			const UInt32 gc = ClassAddr("hkbBehaviorGraph"); if(!gc) return;
 			HkMem m; char nm[110] = "";
-			if(FindMember(gc, "m_name", m)) StrPtr(g + m.off, nm, sizeof(nm));
+			if(FindMember(gc, "name", m)) StrPtr(g + m.off, nm, sizeof(nm));
 			UInt32 data = 0, root = 0;
-			if(FindMember(gc, "m_data", m)) Rd(g + m.off, data);
-			if(FindMember(gc, "m_rootGenerator", m)) Rd(g + m.off, root);
+			if(FindMember(gc, "data", m)) Rd(g + m.off, data);
+			if(FindMember(gc, "rootGenerator", m)) Rd(g + m.off, root);
 			Line("graph: %08X name '%s' | data %08X | root generator %08X", (unsigned)g, nm, (unsigned)data, (unsigned)root);
 			UInt32 sd = 0;
-			if(data && ClassAddr("hkbBehaviorGraphData") && FindMember(ClassAddr("hkbBehaviorGraphData"), "m_stringData", m)) Rd(data + m.off, sd);
+			if(data && ClassAddr("hkbBehaviorGraphData") && FindMember(ClassAddr("hkbBehaviorGraphData"), "stringData", m)) Rd(data + m.off, sd);
 			if(sd && ClassAddr("hkbBehaviorGraphStringData"))
 			{
 				const UInt32 sc = ClassAddr("hkbBehaviorGraphStringData");
-				if(FindMember(sc, "m_eventNames", m)) PrintNames("events", sd + m.off);
-				if(FindMember(sc, "m_variableNames", m)) PrintNames("variables", sd + m.off);
+				if(FindMember(sc, "eventNames", m)) PrintNames("events", sd + m.off);
+				if(FindMember(sc, "variableNames", m)) PrintNames("variables", sd + m.off);
 			}
 			g_nodes = 0; g_nvis = 0; g_treeLines = 0;
 			if(root) Walk(root, 0, "root");
@@ -6932,7 +6941,7 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 		static bool GraphName(UInt32 g, char * nm, int cap)
 		{
 			nm[0] = 0; UInt32 vt = 0; HkMem m; const UInt32 gc = ClassAddr("hkbBehaviorGraph");
-			if(!gc || !Rd(g, vt) || vt != 0x0112592C || !FindMember(gc, "m_name", m)) return false;
+			if(!gc || !Rd(g, vt) || vt != 0x0112592C || !FindMember(gc, "name", m)) return false;
 			return StrPtr(g + m.off, nm, cap);
 		}
 		static DWORD WINAPI MapThread(LPVOID)
@@ -6948,7 +6957,7 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 					char nm[64]; if(!GraphName(g_graphThis[i], nm, sizeof(nm))) continue;
 					if(i >= listed) Line("graph: captured #%d %08X name '%s'", i, (unsigned)g_graphThis[i], nm);
 					bool dup = false; for(int k = 0; k < ns; ++k) if(strcmp(seen[k], nm) == 0) dup = true;
-					if(dup || printed >= 3 || ns >= 8) continue;
+					if((dup && nm[0]) || printed >= 3 || ns >= 8) continue;
 					strcpy_s(seen[ns++], 64, nm);
 					GraphMap(g_graphThis[i]); ++printed;
 				}
@@ -7079,6 +7088,8 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 			DumpFunction(0x0055ED60); Callers(0x0055ED60);
 			DumpFunction(0x01023580);
 			VtXrefs("hkbBehaviorGraph", 0x0112592C); VtXrefs("hkbCharacter", 0x01144360); VtXrefs("hkbBehaviorGraphData", 0x011401FC); VtXrefs("hkbCharacterData", 0x011467CC);
+			DumpFunction(0x00DFA120); Callers(0x00DFA120);
+			{ const UInt32 f2 = FuncStart(0x00BD43C2); if(f2) { Line("function containing 00BD43C2 starts at %08X", (unsigned)f2); DumpFunction(f2); Callers(f2); } }
 			static const char * const rc[] = { "hkbBehaviorGraph", "hkbBehaviorGraphData", "hkbBehaviorGraphStringData", "hkbGenerator", "hkbStateMachine", "hkbStateMachineStateInfo",
 											   "hkbStateMachineTransitionInfo", "hkbClipGenerator", "hkbCharacter", "hkbCharacterData", "hkbCharacterStringData" };
 			for(int i = 0; i < (int)(sizeof(rc) / sizeof(rc[0])); ++i) DumpClass(rc[i]);
@@ -8216,7 +8227,7 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 				LoadConfig();
 				NordicSettings::Refresh();
 				if(g_cfg.behaviorTrace) BhvScan::InstallTrace();
-				if(g_cfg.behaviorVtable) { BhvScan::InstallVtables(); BhvScan::InstallCtorTrace(); }
+				if(g_cfg.behaviorVtable) BhvScan::InstallVtables();
 				if(g_cfg.behaviorScan) { HANDLE bh = CreateThread(NULL, 0, BhvScan::Thread, NULL, 0, NULL); if(bh) CloseHandle(bh); }
 				
 				{

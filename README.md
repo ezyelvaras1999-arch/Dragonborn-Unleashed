@@ -73,3 +73,8 @@ No KHA-OS, carrega numa ação de tecla (por exemplo "Tecla do lock") e prime a 
 - Mapa dos grafos vivos (linhas `graph:` e `tree:`): usa as instancias de `hkbBehaviorGraph` apanhadas pelo trace da vtable; escreve nome, eventos, variaveis e a arvore de geradores/maquinas de estado (so leitura, depois de carregar um save).
 - Com `BehaviorVtable=1` instala tambem um trace so de registo nas construtoras `00BD62E0` (hkbBehaviorGraphData) e `00BFEF10` (hkbCharacterData); linhas `behavior-trace: ctor`. Se o inicio da funcao nao for o esperado, nao instala.
 - Nenhuma chave nova no ini. Limite do log do scan subiu para 1500 linhas.
+
+## Behavior - correcao da reflexao e carregador (zip K, so leitura)
+- A reflexao Havok usa nomes de campos sem `m_` (`name`, `rootGenerator`...): corrigida a deteccao do tamanho da entrada e os nomes procurados. Passa a despejar tambem bytes brutos de 3 classes para confirmar o formato.
+- Despeja a funcao `00DFA120` (a que cria `hkbBehaviorGraphData`, provavel carregador de behaviors) e a que contem `00BD43C2` (cria `hkbCharacterData`), com os seus chamadores.
+- O trace das construtoras (zip J) ficou desligado: ja sabemos quem as chama.
