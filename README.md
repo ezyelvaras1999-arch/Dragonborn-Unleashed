@@ -85,6 +85,7 @@ No KHA-OS, carrega numa ação de tecla (por exemplo "Tecla do lock") e prime a 
 - Despeja tambem as outras 4 funcoes que usam a versao Havok (00D69C90, 00DCB860, 00DFBF10, 00E771C0) com chamadores, para achar o carregador de behaviors.
 - Sem chaves novas no ini (usa `BehaviorScan`).
 
-## Velocidade e salto do jogador + diagnostico de variaveis (zip M)
-- `SpeedPercent` (ini e KHA-OS, pagina Movimento): `SpeedMult` base do jogador em % do valor do jogo (indice 30; 100 = nao mexe). `PlayerJumpBonus`: soma ao `JumpingBonus` base (indice 62; 0 = nao mexe). Usa `SetActorValueBase` pela vtable do `ActorValueOwner` (jogador + 0x60). O valor original e guardado, reposto ao voltar a 100/0, e reposto antes de cada gravacao do save (mensagem SaveGame) para o save ficar limpo. Se outro mod mudar o valor, o original e relido. Linhas `movement-values:` no log. Afecta andar, correr e sprint por igual (por marcha precisa de behaviors).
+## Velocidade por marcha e salto (zip N)
+- `SpeedWalk`/`SpeedRun`/`SpeedSprint`/`SpeedSneak`/`SpeedSwim` + `SpeedPercent` (geral): % do valor do jogo, so para o jogador, por `SpeedMult` (valor do actor 30). A marcha vem dos estados do jogador (jogador + 0x68: 0x40 correr, 0x80 andar, 0x100 sprint, 0x200 sneak, 0x400 nadar); verifica-se no log (`movement-values: gait flags`). Valor original reposto ao voltar a 100 e antes de gravar o save.
+- `JumpHeightMult`: multiplicador de `fJumpHeightMin` (endereco 01B16214, verificado pelo nome). Combina com o bonus de obstaculos (`ObstacleJumpBonus`). `JumpMoveMult`: multiplicador de `fJumpMoveMult` (01B16244). Removido `PlayerJumpBonus` (o valor do actor JumpingBonus nao tem efeito no jogo).
 - Diagnostico (so leitura): `behavior-watch: diag` mostra onde estao os valores das variaveis do grafo (conjunto vivo e inicial) e o valor de `IsPlayer`. Captura ate 96 grafos.

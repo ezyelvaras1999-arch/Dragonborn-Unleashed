@@ -213,7 +213,13 @@ namespace
 		int		behaviorVtable;		// v0.40.0: 1 = trace pela vtable (troca de ponteiros) das classes hkb
 		int		behaviorTrace;		// v0.39.0: 1 = desvio de registo (nao altera nada) nas funcoes 004333E0 / 0055ED60
 		float	speedPercent;		// v0.38.0: SpeedMult base do jogador em % do valor do jogo (100 = nao mexe)
-		float	playerJumpBonus;	// v0.38.0: JumpingBonus base do jogador somado ao valor do jogo (0 = nao mexe)
+		float	speedWalk;			// v0.38.0: velocidade ao andar (%, 100 = jogo)
+		float	speedRun;			// correr
+		float	speedSprint;		// sprint
+		float	speedSneak;			// sneak
+		float	speedSwim;			// nadar
+		float	jumpHeightMult;		// v0.38.0: multiplicador da altura do salto (fJumpHeightMin), 1 = jogo
+		float	jumpMoveMult;		// v0.38.0: multiplicador do impulso para a frente no ar (fJumpMoveMult), 1 = jogo
 		int		softSelect;			// v0.36.0: escolha do soft target: 0 = intencao (cone), 1 = circulo (o mais perto), 2 = misto (circulo + preferencia pela intencao)
 		float	lockBowFollow;		// v0.36.0: frequencia (rad/s) do seguidor criticamente amortecido do corpo com o arco puxado (0 = antigo)
 		float	arrowSpeedMult;		// v0.35.0: multiplicador da velocidade das flechas/virotes (1 = vanilla)
@@ -431,7 +437,13 @@ namespace
 		{ "BehaviorTrace",			'i', &g_cfg.behaviorTrace,	0.0f },
 		{ "BehaviorVtable",		'i', &g_cfg.behaviorVtable,	1.0f },
 		{ "SpeedPercent",			'f', &g_cfg.speedPercent,		100.0f },
-		{ "PlayerJumpBonus",		'f', &g_cfg.playerJumpBonus,	0.0f },
+		{ "SpeedWalk",				'f', &g_cfg.speedWalk,			100.0f },
+		{ "SpeedRun",				'f', &g_cfg.speedRun,			100.0f },
+		{ "SpeedSprint",			'f', &g_cfg.speedSprint,		100.0f },
+		{ "SpeedSneak",				'f', &g_cfg.speedSneak,			100.0f },
+		{ "SpeedSwim",				'f', &g_cfg.speedSwim,			100.0f },
+		{ "JumpHeightMult",			'f', &g_cfg.jumpHeightMult,		1.0f },
+		{ "JumpMoveMult",			'f', &g_cfg.jumpMoveMult,		1.0f },
 		{ "SoftSelect",			'i', &g_cfg.softSelect,		2.0f },
 		{ "LockBowFollow",			'f', &g_cfg.lockBowFollow,		18.0f },
 		{ "ArrowSpeedMult",		'f', &g_cfg.arrowSpeedMult,	1.0f },
@@ -757,6 +769,12 @@ namespace
 		if(g_cfg.wallLeanMs < 0) g_cfg.wallLeanMs = 0;
 		if(g_cfg.wallLeanMs > 10000) g_cfg.wallLeanMs = 10000;
 		if(g_cfg.obsMinDist > 300.0f) g_cfg.obsMinDist = 300.0f;
+		{ float * sp[6] = { &g_cfg.speedPercent, &g_cfg.speedWalk, &g_cfg.speedRun, &g_cfg.speedSprint, &g_cfg.speedSneak, &g_cfg.speedSwim };
+		  for(int i = 0; i < 6; ++i) { if(*sp[i] < 20.0f) *sp[i] = 20.0f; if(*sp[i] > 300.0f) *sp[i] = 300.0f; } }
+		if(g_cfg.jumpHeightMult < 0.2f) g_cfg.jumpHeightMult = 0.2f;
+		if(g_cfg.jumpHeightMult > 4.0f) g_cfg.jumpHeightMult = 4.0f;
+		if(g_cfg.jumpMoveMult < 0.0f) g_cfg.jumpMoveMult = 0.0f;
+		if(g_cfg.jumpMoveMult > 4.0f) g_cfg.jumpMoveMult = 4.0f;
 		if(g_cfg.jumpBonus < 0) g_cfg.jumpBonus = 0;
 		if(g_cfg.jumpBonus > 1) g_cfg.jumpBonus = 1;
 		if(g_cfg.jumpClearance < 0.0f) g_cfg.jumpClearance = 0.0f;
@@ -3707,37 +3725,56 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 	// (rotina em 0x00781550); por isso, enquanto ha um obstaculo elegivel a frente, a definicao e elevada para (topo + folga) e volta ao valor original
 	// logo que deixa de haver. Se outro mod mudar a definicao entretanto, o valor dele e respeitado.
 	static float s_jbBase = 0.0f, s_jbApplied = 0.0f; static int s_jbOk = -1;
-	static void EnvRestoreJump()
+	// v0.38.0: controlador unico da altura do salto: valor final = base do jogo * JumpHeightMult do utilizador * (bonus do obstaculo, quando ha).
+	// Corre no tick do ambiente e num fio de 100 ms (AvMod), por isso o multiplicador do utilizador vale mesmo com o modulo do ambiente desligado.
+	static float s_obsH = 0.0f; static volatile LONG s_jbLock = 0;
+	static void JumpSync()
 	{
-		if(s_jbOk != 1 || s_jbApplied <= 0.0f) return;
-		volatile float * v = (volatile float *)0x01B16218;
-		if(*v == s_jbApplied) *v = s_jbBase;
-		s_jbApplied = 0.0f;
-	}
-	static void EnvApplyJumpBonus(float h)
-	{
-		if(!g_cfg.jumpBonus) { EnvRestoreJump(); return; }
-		if(s_jbOk < 0)
+		if(InterlockedExchange(&s_jbLock, 1)) return;
+		__try
 		{
-			s_jbOk = 0;
-			const char * nm = *(const char * const *)0x01B1621C;
-			const float cur = *(const float *)0x01B16218;
-			if(nm && !strcmp(nm, "fJumpHeightMin") && cur > 10.0f && cur < 500.0f) s_jbOk = 1;
-			_MESSAGE("env: jump height setting at 0x01B16214 %s (value %.1f)", s_jbOk ? "verified" : "NOT verified - the obstacle jump bonus is off", cur);
+			const float um = g_cfg.jumpHeightMult;
+			const bool wantObs = g_cfg.jumpBonus && s_obsH >= g_cfg.jumpObstacleMin;
+			const bool wantUser = fabsf(um - 1.0f) > 0.001f;
+			if(s_jbOk < 0)
+			{
+				s_jbOk = 0;
+				const char * nm = *(const char * const *)0x01B1621C;
+				const float cur = *(const float *)0x01B16218;
+				if(nm && !strcmp(nm, "fJumpHeightMin") && cur > 10.0f && cur < 500.0f) s_jbOk = 1;
+				_MESSAGE("env: jump height setting at 0x01B16214 %s (value %.1f)", s_jbOk ? "verified" : "NOT verified - the jump height options are off", cur);
+			}
+			if(s_jbOk == 1)
+			{
+				volatile float * v = (volatile float *)0x01B16218;
+				if(s_jbApplied > 0.0f && *v != s_jbApplied) { s_jbBase = *v; s_jbApplied = 0.0f; }		// outro mod mudou o valor: respeita
+				if(s_jbApplied <= 0.0f) s_jbBase = *v;
+				if(!wantObs && !wantUser)
+				{
+					if(s_jbApplied > 0.0f && *v == s_jbApplied) *v = s_jbBase;
+					s_jbApplied = 0.0f;
+				}
+				else
+				{
+					const float eff = s_jbBase * (wantUser ? um : 1.0f);
+					float nv = eff;
+					if(wantObs)
+					{
+						float mult = (s_obsH + g_cfg.jumpClearance) / eff;
+						if(mult < 1.0f) mult = 1.0f;
+						if(mult > g_cfg.jumpMaxMult) mult = g_cfg.jumpMaxMult;
+						nv = eff * mult;
+					}
+					if(*v != nv) *v = nv;
+					s_jbApplied = nv;
+				}
+			}
 		}
-		if(s_jbOk != 1) return;
-		volatile float * v = (volatile float *)0x01B16218;
-		if(h >= g_cfg.jumpObstacleMin)
-		{
-			if(s_jbApplied <= 0.0f || *v != s_jbApplied) { s_jbBase = *v; s_jbApplied = 0.0f; }
-			float mult = (h + g_cfg.jumpClearance) / s_jbBase;
-			if(mult < 1.0f) mult = 1.0f;
-			if(mult > g_cfg.jumpMaxMult) mult = g_cfg.jumpMaxMult;
-			const float nv = s_jbBase * mult;
-			*v = nv; s_jbApplied = nv;
-		}
-		else EnvRestoreJump();
+		__except(EXCEPTION_EXECUTE_HANDLER) { }
+		InterlockedExchange(&s_jbLock, 0);
 	}
+	static void EnvRestoreJump() { s_obsH = 0.0f; JumpSync(); }
+	static void EnvApplyJumpBonus(float h) { s_obsH = h; JumpSync(); }
 
 	// grupo rapido: raios a frente (joelho, cintura, cabeca) e topo do obstaculo; mantem o valor mais alto durante EnvHoldMs
 	static void EnvGroupFwd(PlayerCharacter * player, const EnvPos & e, bool refOk)
@@ -8346,18 +8383,18 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 	// O valor original e reposto antes de gravar o save (mensagem SaveGame) para o save ficar limpo se o mod for retirado.
 	namespace AvMod
 	{
-		static const UInt32 kSpeedMult = 30, kJumpBonus = 62;
-		static bool g_have = false; static float g_orig[2] = { 0, 0 }, g_last[2] = { 0, 0 };
-		static volatile LONG g_holdUntil = 0; static bool g_logged = false; static int g_logN = 0;
+		static const UInt32 kSpeedMult = 30;
+		static bool g_have = false; static float g_orig = 0, g_last = 0;
+		static volatile LONG g_holdUntil = 0; static bool g_logged = false; static int g_logN = 0; static UInt32 g_lastFlags = 0xFFFFFFFF;
 		typedef float (__fastcall * GetBaseFn)(void * self, void * edx, UInt32 av);
 		typedef void (__fastcall * SetBaseFn)(void * self, void * edx, UInt32 av, float v);
-		static bool Fns(GetBaseFn & gb, SetBaseFn & sb, void *& self)
+		static bool Fns(GetBaseFn & gb, SetBaseFn & sb, void *& self, UInt32 & flags)
 		{
 			PlayerCharacter * pc = Engine::Player();
 			if(!pc) return false;
 			self = (void *)((UInt32)pc + 0x60);
 			UInt32 vt = 0, f3 = 0, f4 = 0;
-			__try { vt = *(const UInt32 *)self; f3 = *(const UInt32 *)(vt + 12); f4 = *(const UInt32 *)(vt + 16); } __except(EXCEPTION_EXECUTE_HANDLER) { return false; }
+			__try { vt = *(const UInt32 *)self; f3 = *(const UInt32 *)(vt + 12); f4 = *(const UInt32 *)(vt + 16); flags = *(const UInt32 *)((UInt32)pc + 0x68); } __except(EXCEPTION_EXECUTE_HANDLER) { return false; }
 			if(f3 < 0x00401000 || f3 >= 0x0106B000 || f4 < 0x00401000 || f4 >= 0x0106B000) return false;
 			if(!g_logged) { g_logged = true; _MESSAGE("movement-values: ActorValueOwner vtable %08X | GetBase %08X | SetBase %08X", (unsigned)vt, (unsigned)f3, (unsigned)f4); }
 			gb = (GetBaseFn)f3; sb = (SetBaseFn)f4;
@@ -8366,39 +8403,78 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 		static void Restore()
 		{
 			if(!g_have) return;
-			GetBaseFn gb; SetBaseFn sb; void * self;
-			if(Fns(gb, sb, self))
+			GetBaseFn gb; SetBaseFn sb; void * self; UInt32 fl;
+			if(Fns(gb, sb, self, fl))
 			{
-				__try { sb(self, NULL, kSpeedMult, g_orig[0]); sb(self, NULL, kJumpBonus, g_orig[1]); if(g_logN++ < 20) _MESSAGE("movement-values: restored the game values (speed %.1f, jump %.1f)", g_orig[0], g_orig[1]); }
+				__try { sb(self, NULL, kSpeedMult, g_orig); if(g_logN++ < 30) _MESSAGE("movement-values: restored the game speed (%.1f)", g_orig); }
 				__except(EXCEPTION_EXECUTE_HANDLER) { _MESSAGE("movement-values: exception while restoring"); }
 			}
 			g_have = false;
 		}
+		// marcha do jogador pelos estados do ActorState (jogador + 0x68): 0x40 correr, 0x80 andar, 0x100 sprint, 0x200 sneak, 0x400 nadar
+		static float GaitPercent(UInt32 fl, const char *& name)
+		{
+			if(fl & 0x400) { name = "swim"; return g_cfg.speedSwim; }
+			if(fl & 0x200) { name = "sneak"; return g_cfg.speedSneak; }
+			if(fl & 0x100) { name = "sprint"; return g_cfg.speedSprint; }
+			if(fl & 0x80)  { name = "walk"; return g_cfg.speedWalk; }
+			if(fl & 0x40)  { name = "run"; return g_cfg.speedRun; }
+			name = "idle"; return 100.0f;
+		}
+		static float s_moveBase = 0.0f, s_moveApplied = 0.0f; static int s_moveOk = -1;
+		static void MoveJumpSync()
+		{
+			if(s_moveOk < 0)
+			{
+				s_moveOk = 0;
+				__try
+				{
+					const char * nm = *(const char * const *)0x01B1624C; const float cur = *(const float *)0x01B16248;
+					if(nm && !strcmp(nm, "fJumpMoveMult") && cur >= 0.0f && cur < 20.0f) s_moveOk = 1;
+					_MESSAGE("movement-values: jump forward-momentum setting at 0x01B16244 %s (value %.2f)", s_moveOk ? "verified" : "NOT verified - off", cur);
+				}
+				__except(EXCEPTION_EXECUTE_HANDLER) { }
+			}
+			if(s_moveOk != 1) return;
+			volatile float * v = (volatile float *)0x01B16248;
+			const bool want = fabsf(g_cfg.jumpMoveMult - 1.0f) > 0.001f;
+			if(s_moveApplied > 0.0f && *v != s_moveApplied) { s_moveBase = *v; s_moveApplied = 0.0f; }
+			if(s_moveApplied <= 0.0f) s_moveBase = *v;
+			if(!want) { if(s_moveApplied > 0.0f && *v == s_moveApplied) *v = s_moveBase; s_moveApplied = 0.0f; return; }
+			const float nv = s_moveBase * g_cfg.jumpMoveMult;
+			if(nv <= 0.0f) { *v = 0.0001f; s_moveApplied = 0.0001f; return; }
+			if(*v != nv) *v = nv;
+			s_moveApplied = nv;
+		}
 		static void Tick()
 		{
-			if(!g_gameLive || GetTickCount() < (DWORD)g_holdUntil) return;
-			bool active = fabsf(g_cfg.speedPercent - 100.0f) > 0.01f || fabsf(g_cfg.playerJumpBonus) > 0.001f;
+			if(!g_gameLive) return;
+			__try { JumpSync(); MoveJumpSync(); } __except(EXCEPTION_EXECUTE_HANDLER) { }
+			if(GetTickCount() < (DWORD)g_holdUntil) return;
+			const bool active = fabsf(g_cfg.speedPercent - 100.0f) > 0.01f || fabsf(g_cfg.speedWalk - 100.0f) > 0.01f || fabsf(g_cfg.speedRun - 100.0f) > 0.01f
+							 || fabsf(g_cfg.speedSprint - 100.0f) > 0.01f || fabsf(g_cfg.speedSneak - 100.0f) > 0.01f || fabsf(g_cfg.speedSwim - 100.0f) > 0.01f;
 			if(!active) { Restore(); return; }
-			GetBaseFn gb; SetBaseFn sb; void * self;
-			if(!Fns(gb, sb, self)) return;
+			GetBaseFn gb; SetBaseFn sb; void * self; UInt32 fl = 0;
+			if(!Fns(gb, sb, self, fl)) return;
 			__try
 			{
-				const UInt32 ids[2] = { kSpeedMult, kJumpBonus };
-				const float want[2] = { 0, 0 };
-				(void)want;
-				for(int i = 0; i < 2; ++i)
+				const char * gn = "idle";
+				const float gp = GaitPercent(fl, gn);
+				const float cur = gb(self, NULL, kSpeedMult);
+				if(!g_have || fabsf(cur - g_last) > 0.01f) g_orig = cur;		// primeira vez, ou outro mod mudou o valor
+				const float target = g_orig * g_cfg.speedPercent / 100.0f * gp / 100.0f;
+				if(fabsf(cur - target) > 0.01f) sb(self, NULL, kSpeedMult, target);
+				g_last = target;
+				if(!g_have) { g_have = true; if(g_logN++ < 30) _MESSAGE("movement-values: original speed %.1f", g_orig); }
+				if(fl != g_lastFlags)
 				{
-					const float cur = gb(self, NULL, ids[i]);
-					if(!g_have || fabsf(cur - g_last[i]) > 0.01f) g_orig[i] = cur;		// primeira vez, ou outro mod mudou o valor
-					float target = (i == 0) ? g_orig[0] * g_cfg.speedPercent / 100.0f : g_orig[1] + g_cfg.playerJumpBonus;
-					if(fabsf(cur - target) > 0.01f) sb(self, NULL, ids[i], target);
-					g_last[i] = target;
+					g_lastFlags = fl;
+					if(g_logN++ < 60) _MESSAGE("movement-values: gait flags %08X -> %s | speed %.1f", (unsigned)(fl & 0x7C0), gn, target);
 				}
-				if(!g_have) { g_have = true; if(g_logN++ < 20) _MESSAGE("movement-values: original speed %.1f jump %.1f -> speed %.1f jump %.1f", g_orig[0], g_orig[1], g_last[0], g_last[1]); }
 			}
-			__except(EXCEPTION_EXECUTE_HANDLER) { _MESSAGE("movement-values: exception while applying - disabled"); g_cfg.speedPercent = 100.0f; g_cfg.playerJumpBonus = 0.0f; g_have = false; }
+			__except(EXCEPTION_EXECUTE_HANDLER) { _MESSAGE("movement-values: exception while applying - disabled"); g_cfg.speedPercent = g_cfg.speedWalk = g_cfg.speedRun = g_cfg.speedSprint = g_cfg.speedSneak = g_cfg.speedSwim = 100.0f; g_have = false; }
 		}
-		static DWORD WINAPI Thread(LPVOID) { for(;;) { Sleep(500); Tick(); } }
+		static DWORD WINAPI Thread(LPVOID) { for(;;) { Sleep(100); Tick(); } }
 		static void BeforeSave() { Restore(); g_holdUntil = (LONG)(GetTickCount() + 2000); }
 		static void Forget() { g_have = false; }
 	}

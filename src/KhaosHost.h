@@ -446,8 +446,14 @@ inline const std::vector<MenuItem> & Items()
     add({ 1, kToggle, Tr("No auto turn with bow", "Sem giro com arco", "Sin giro con arco"), "DragonbornUnleashed", "NoAutoAimBow", 0, 1, 1, 1, nullptr, nullptr, 0, kActNone }, 3);
     add({ 1, kToggle, Tr("Shot prediction", "Previsao do disparo", "Prediccion del disparo"), "DragonbornUnleashed", "PredictEnabled", 0, 1, 1, 1, nullptr, nullptr, 0, kActNone }, 3);
     add({ 1, kFloat, Tr("Prediction strength (%)", "Forca da previsao (%)", "Fuerza de prediccion (%)"), "DragonbornUnleashed", "PredictStrength", 0.0000f, 200.0000f, 5.0000f, 100.0000f, "%.0f", nullptr, 0, kActNone }, 3);
-    add({ 2, kFloat, Tr("Player speed (% of game)", "Velocidade do jogador (% do jogo)", "Velocidad del jugador (% del juego)"), "DragonbornUnleashed", "SpeedPercent", 50.0000f, 150.0000f, 5.0000f, 100.0000f, "%.0f%%", nullptr, 0, kActNone }, 1);
-    add({ 2, kFloat, Tr("Jump bonus (0 = game)", "Bonus de salto (0 = jogo)", "Bonus de salto (0 = juego)"), "DragonbornUnleashed", "PlayerJumpBonus", -50.0000f, 100.0000f, 5.0000f, 0.0000f, "%.0f", nullptr, 0, kActNone }, 1);
+    add({ 2, kFloat, Tr("General speed (%)", "Velocidade geral (%)", "Velocidad general (%)"), "DragonbornUnleashed", "SpeedPercent", 50.0000f, 150.0000f, 5.0000f, 100.0000f, "%.0f%%", nullptr, 0, kActNone }, 1);
+    add({ 2, kFloat, Tr("Jump height (x)", "Altura do salto (x)", "Altura del salto (x)"), "DragonbornUnleashed", "JumpHeightMult", 0.5000f, 3.0000f, 0.0500f, 1.0000f, "%.2f", nullptr, 0, kActNone }, 1);
+    add({ 2, kFloat, Tr("Jump forward momentum (x)", "Impulso do salto a frente (x)", "Impulso del salto adelante (x)"), "DragonbornUnleashed", "JumpMoveMult", 0.0000f, 3.0000f, 0.0500f, 1.0000f, "%.2f", nullptr, 0, kActNone }, 1);
+    add({ 2, kFloat, Tr("Walk speed (%)", "Velocidade ao andar (%)", "Velocidad al andar (%)"), "DragonbornUnleashed", "SpeedWalk", 30.0000f, 200.0000f, 5.0000f, 100.0000f, "%.0f", nullptr, 0, kActNone }, 1);
+    add({ 2, kFloat, Tr("Run speed (%)", "Velocidade ao correr (%)", "Velocidad al correr (%)"), "DragonbornUnleashed", "SpeedRun", 30.0000f, 200.0000f, 5.0000f, 100.0000f, "%.0f", nullptr, 0, kActNone }, 1);
+    add({ 2, kFloat, Tr("Sprint speed (%)", "Velocidade no sprint (%)", "Velocidad en sprint (%)"), "DragonbornUnleashed", "SpeedSprint", 30.0000f, 200.0000f, 5.0000f, 100.0000f, "%.0f", nullptr, 0, kActNone }, 1);
+    add({ 2, kFloat, Tr("Sneak speed (%)", "Velocidade em sneak (%)", "Velocidad en sigilo (%)"), "DragonbornUnleashed", "SpeedSneak", 30.0000f, 200.0000f, 5.0000f, 100.0000f, "%.0f", nullptr, 0, kActNone }, 1);
+    add({ 2, kFloat, Tr("Swim speed (%)", "Velocidade ao nadar (%)", "Velocidad al nadar (%)"), "DragonbornUnleashed", "SpeedSwim", 30.0000f, 200.0000f, 5.0000f, 100.0000f, "%.0f", nullptr, 0, kActNone }, 1);
     add({ 2, kToggle, Tr("Directional movement", "Movimento direcional", "Movimiento direccional"), "DragonbornUnleashed", "MoveRemap", 0, 1, 1, 1, nullptr, nullptr, 0, kActNone }, 0);
     add({ 2, kToggle, Tr("Sensors enabled", "Sensores ligados", "Sensores activos"), "DragonbornUnleashed", "EnvProbe", 0, 1, 1, 1, nullptr, nullptr, 0, kActNone }, 1);
     add({ 2, kChoice, Tr("Sensor performance", "Desempenho dos sensores", "Rendimiento de sensores"), "DragonbornUnleashed", "EnvPerformance", 0, 2, 1, 2, nullptr, ChoicesPerf(), 3, kActNone }, 1);
