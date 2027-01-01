@@ -220,6 +220,14 @@ namespace
 		float	speedSwim;			// nadar
 		float	jumpHeightMult;		// v0.38.0: multiplicador da altura do salto (fJumpHeightMin), 1 = jogo
 		float	jumpMoveMult;		// v0.38.0: multiplicador do impulso para a frente no ar (fJumpMoveMult), 1 = jogo
+		int		oscDiag;			// v0.40.0: 1 = diagnostico automatico da oscilacao do corpo (so regista; nao altera nada)
+		int		eyeCam;				// v0.40.0 EXPERIMENTAL: 1 = a camara de 3a pessoa fica nos olhos (corpo visivel)
+		int		eyeCamHideHead;		// v0.40.0: 1 = esconde a cara/cabelo enquanto a camara esta nos olhos
+		float	eyeCamFwd;			// v0.40.0: desvio dos olhos para a frente (unidades do jogo)
+		float	eyeCamUp;			// v0.40.0: desvio dos olhos para cima
+		int		fpInertia;			// v0.40.0 EXPERIMENTAL: 1 = inercia dos bracos em 1a pessoa
+		float	fpInertiaStrength;	// v0.40.0: intensidade da inercia (%)
+		int		fpInertiaInvert;	// v0.40.0: 1 = inverte o sentido da inercia
 		int		softSelect;			// v0.36.0: escolha do soft target: 0 = intencao (cone), 1 = circulo (o mais perto), 2 = misto (circulo + preferencia pela intencao)
 		float	lockBowFollow;		// v0.36.0: frequencia (rad/s) do seguidor criticamente amortecido do corpo com o arco puxado (0 = antigo)
 		float	arrowSpeedMult;		// v0.35.0: multiplicador da velocidade das flechas/virotes (1 = vanilla)
@@ -444,6 +452,14 @@ namespace
 		{ "SpeedSwim",				'f', &g_cfg.speedSwim,			100.0f },
 		{ "JumpHeightMult",			'f', &g_cfg.jumpHeightMult,		1.0f },
 		{ "JumpMoveMult",			'f', &g_cfg.jumpMoveMult,		1.0f },
+		{ "OscDiag",				'i', &g_cfg.oscDiag,			1.0f },
+		{ "EyeCam",				'i', &g_cfg.eyeCam,				0.0f },
+		{ "EyeCamHideHead",		'i', &g_cfg.eyeCamHideHead,	1.0f },
+		{ "EyeCamForward",		'f', &g_cfg.eyeCamFwd,			8.0f },
+		{ "EyeCamUp",				'f', &g_cfg.eyeCamUp,			8.0f },
+		{ "FpInertia",				'i', &g_cfg.fpInertia,			0.0f },
+		{ "FpInertiaStrength",		'f', &g_cfg.fpInertiaStrength,	100.0f },
+		{ "FpInertiaInvert",		'i', &g_cfg.fpInertiaInvert,	0.0f },
 		{ "SoftSelect",			'i', &g_cfg.softSelect,		2.0f },
 		{ "LockBowFollow",			'f', &g_cfg.lockBowFollow,		18.0f },
 		{ "ArrowSpeedMult",		'f', &g_cfg.arrowSpeedMult,	1.0f },
@@ -775,6 +791,12 @@ namespace
 		if(g_cfg.jumpHeightMult > 4.0f) g_cfg.jumpHeightMult = 4.0f;
 		if(g_cfg.jumpMoveMult < 0.0f) g_cfg.jumpMoveMult = 0.0f;
 		if(g_cfg.jumpMoveMult > 4.0f) g_cfg.jumpMoveMult = 4.0f;
+		if(g_cfg.eyeCamFwd < -10.0f) g_cfg.eyeCamFwd = -10.0f;
+		if(g_cfg.eyeCamFwd > 25.0f) g_cfg.eyeCamFwd = 25.0f;
+		if(g_cfg.eyeCamUp < -10.0f) g_cfg.eyeCamUp = -10.0f;
+		if(g_cfg.eyeCamUp > 30.0f) g_cfg.eyeCamUp = 30.0f;
+		if(g_cfg.fpInertiaStrength < 0.0f) g_cfg.fpInertiaStrength = 0.0f;
+		if(g_cfg.fpInertiaStrength > 300.0f) g_cfg.fpInertiaStrength = 300.0f;
 		if(g_cfg.jumpBonus < 0) g_cfg.jumpBonus = 0;
 		if(g_cfg.jumpBonus > 1) g_cfg.jumpBonus = 1;
 		if(g_cfg.jumpClearance < 0.0f) g_cfg.jumpClearance = 0.0f;
@@ -8381,6 +8403,290 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 	// v0.38.0: velocidade de movimento e salto do jogador por valores do actor (SpeedMult 30, JumpingBonus 62), sem behaviors.
 	// Chama a vtable do ActorValueOwner (jogador + 0x60): slot 3 = GetActorValueBase, slot 4 = SetActorValueBase.
 	// O valor original e reposto antes de gravar o save (mensagem SaveGame) para o save ficar limpo se o mod for retirado.
+	// ======================================================================================================================
+	// v0.40.0: diagnostico da oscilacao do corpo (so regista), camara nos olhos (experimental) e inercia em 1a pessoa (experimental)
+	// ======================================================================================================================
+	namespace OscDiag
+	{
+		struct S { DWORD t; float yaw, tgt, pend, camYaw; int flags; LONG hb, hd; };
+		static S s_ring[128]; static unsigned s_n = 0; static int s_dumps = 0;
+		static float s_ref = 0.0f; static int s_dir = 0; static DWORD s_rev[6] = { 0, 0, 0, 0, 0, 0 }; static int s_revN = 0; static bool s_have = false; static DWORD s_quiet = 0;
+		static void Dump(const char * why)
+		{
+			++s_dumps;
+			const unsigned cnt = s_n < 128 ? s_n : 128;
+			float yMin = 1e9f, yMax = -1e9f, tMin = 1e9f, tMax = -1e9f;
+			for(unsigned i = 0; i < cnt; ++i)
+			{
+				const S & q = s_ring[(s_n - cnt + i) & 127];
+				const float y = q.yaw * 57.2958f, t = q.tgt * 57.2958f;
+				if(y < yMin) yMin = y; if(y > yMax) yMax = y; if(t < tMin) tMin = t; if(t > tMax) tMax = t;
+			}
+			_MESSAGE("osc-diag: === dump %d (%s) | %u samples | body yaw range %.2f deg, desired yaw range %.2f deg | cameraMotor %d hookLive %d", s_dumps, why, cnt,
+					 yMax - yMin, tMax - tMin, (int)g_cfg.cameraMotor, (int)HookWritesLive());
+			_MESSAGE("osc-diag: columns: ms | body yaw | desired yaw | pending yaw | camera yaw | flags(1 lock,2 combat,4 assist,8 freecam) | hookBodyWrites | directBodyWrites");
+			const DWORD t0 = s_ring[(s_n - cnt) & 127].t;
+			for(unsigned i = 0; i < cnt; ++i)
+			{
+				const S & q = s_ring[(s_n - cnt + i) & 127];
+				_MESSAGE("osc-diag: %4lu | %8.2f | %8.2f | %8.2f | %8.2f | %d | %ld | %ld", (unsigned long)(q.t - t0), q.yaw * 57.2958f, q.tgt * 57.2958f, q.pend * 57.2958f, q.camYaw * 57.2958f, q.flags, (long)q.hb, (long)q.hd);
+			}
+			_MESSAGE("osc-diag: === end of dump %d", s_dumps);
+		}
+		// Corre uma vez por frame (no gancho da camara), depois de a rotacao do corpo ser escrita.
+		static void Sample()
+		{
+			if(!g_cfg.oscDiag || s_dumps >= 3 || !g_gameLive) return;
+			__try
+			{
+				PlayerCharacter * p = Engine::Player();
+				if(!p) return;
+				const DWORD now = GetTickCount();
+				const float yaw = Engine::Rotation(p).z;
+				UInt8 * cs = ThirdPersonStatePtr();
+				S & q = s_ring[s_n & 127]; ++s_n;
+				q.t = now; q.yaw = yaw; q.tgt = g_targetYaw; q.pend = g_bodyYawPending; q.camYaw = cs ? *(float *)(cs + 0x5C) : 0.0f;
+				q.flags = (g_lockOwn ? 1 : 0) | (g_active ? 2 : 0) | (g_assist ? 4 : 0) | (InFreeCam() ? 8 : 0);
+				q.hb = g_hkBodyWrites; q.hd = g_hkDirectBody;
+				if(!s_have) { s_have = true; s_ref = yaw; return; }
+				const float d = WrapPi(yaw - s_ref);
+				if(fabsf(d) < 0.003f) return;					// histerese de ~0,17 graus
+				s_ref = yaw;
+				const int dir = d > 0.0f ? 1 : -1;
+				if(s_dir != 0 && dir != s_dir)
+				{
+					s_rev[s_revN % 6] = now; ++s_revN;
+					if(s_revN >= 6)
+					{
+						DWORD oldest = s_rev[s_revN % 6];			// o mais antigo dos ultimos 6
+						if((DWORD)(now - oldest) < 700 && (DWORD)(now - s_quiet) > 4000 && (g_lockOwn || g_active || g_assist)) { s_quiet = now; Dump("6 reversals of body yaw in under 0.7 s"); }
+					}
+				}
+				s_dir = dir;
+			}
+			__except(EXCEPTION_EXECUTE_HANDLER) { g_cfg.oscDiag = 0; }
+		}
+	}
+
+	namespace EyeCam
+	{
+		struct Ctx { float delta; UInt32 flags; };
+		typedef void (__thiscall * UpdateNodeFn)(void * node, Ctx * ctx);
+		static NiNode * s_root = NULL; static NiAVObject * s_head = NULL; static NiAVObject * s_face = NULL;
+		static bool s_bad = false, s_hidden = false; static int s_logN = 0; static unsigned s_frame = 0;
+
+		static void Resolve(NiNode * root)
+		{
+			s_root = root; s_head = NULL; s_face = NULL; s_hidden = false;
+			NiNode * stack[96]; int sp = 0, visited = 0;
+			stack[sp++] = root;
+			while(sp > 0 && visited < 900)
+			{
+				NiNode * nd = stack[--sp]; ++visited;
+				if(nd->m_name)
+				{
+					if(!s_head && strstr(nd->m_name, "Head [Head]")) s_head = nd;
+					if(!s_face && strstr(nd->m_name, "BSFaceGenNiNodeSkinned")) s_face = nd;
+				}
+				const NiTArray<NiAVObject *> & ch = nd->m_children;
+				for(UInt16 i = 0; i < ch.m_emptyRunStart && sp < 94; ++i)
+				{
+					NiAVObject * c = ch.m_data[i];
+					if(!c) continue;
+					NiNode * cn = c->GetAsNiNode();
+					if(cn) stack[sp++] = cn;
+				}
+			}
+			_MESSAGE("eye-cam: skeleton resolved | head bone %s | face node %s", s_head ? s_head->m_name : "NOT FOUND", s_face ? s_face->m_name : "not found");
+		}
+		static void SetFaceHidden(bool hide)
+		{
+			if(!s_face) return;
+			UInt32 * fl = (UInt32 *)((UInt8 *)s_face + 0x98);
+			if(hide) *fl |= 1; else *fl &= ~1u;
+			s_hidden = hide;
+		}
+		static void Step()
+		{
+			if(s_bad || !g_gameLive) return;
+			const bool want = g_cfg.eyeCam != 0;
+			if(!want && !s_hidden) return;
+			__try
+			{
+				PlayerCharacter * pc = Engine::Player();
+				if(!pc) return;
+				NiNode * root = pc->GetNiNode();
+				if(!root) return;
+				if(root != s_root) Resolve(root);
+				if(!want || !g_cfg.eyeCamHideHead) { if(s_hidden) SetFaceHidden(false); if(!want) return; }
+				else if(!s_hidden) SetFaceHidden(true);
+				if(!s_head) return;
+				PlayerCamera * cam = PlayerCamera::GetSingleton();
+				if(!cam || !cam->cameraNode) return;
+				UInt8 * cn = (UInt8 *)cam->cameraNode;
+				NiTransform * lt = (NiTransform *)(cn + 0x20);
+				NiTransform * wt = (NiTransform *)(cn + 0x54);
+				// verificacao de seguranca: o no da camara tem de estar no referencial do mundo (local == mundo)
+				{
+					const float ex = lt->pos.x - wt->pos.x, ey = lt->pos.y - wt->pos.y, ez = lt->pos.z - wt->pos.z;
+					if(ex * ex + ey * ey + ez * ez > 4.0f)
+					{
+						_MESSAGE("eye-cam: the camera node is not in world space (local %.1f %.1f %.1f vs world %.1f %.1f %.1f) - eye camera disabled", lt->pos.x, lt->pos.y, lt->pos.z, wt->pos.x, wt->pos.y, wt->pos.z);
+						s_bad = true; SetFaceHidden(false); return;
+					}
+				}
+				const NiPoint3 hp = s_head->m_worldTransform.pos;
+				const NiPoint3 pp = Engine::Position(pc);
+				float o[3], d[3];
+				if(!CameraRay(pc, o, d)) return;
+				const float dl = sqrtf(d[0] * d[0] + d[1] * d[1]);
+				const float fx = dl > 0.01f ? d[0] / dl : 0.0f, fy = dl > 0.01f ? d[1] / dl : 1.0f;
+				NiPoint3 eye; eye.x = hp.x + fx * g_cfg.eyeCamFwd; eye.y = hp.y + fy * g_cfg.eyeCamFwd; eye.z = hp.z + g_cfg.eyeCamUp;
+				const float rx = eye.x - pp.x, ry = eye.y - pp.y, rz = eye.z - pp.z;
+				if(!(rx == rx) || !(rz == rz) || rx * rx + ry * ry + rz * rz > 400.0f * 400.0f) return;		// cabeca ainda fora do sitio (carregamento)
+				const NiPoint3 old = wt->pos;
+				lt->pos = eye; wt->pos = eye;
+				Ctx c; c.delta = 0.0f; c.flags = 1;
+				((UpdateNodeFn)0x00AAF320)(cn, &c);
+				++s_frame;
+				if(s_logN < 12 || (s_frame % 1500) == 0)
+				{
+					if(s_logN < 40) ++s_logN;
+					_MESSAGE("eye-cam: frame %u | head bone %.1f %.1f %.1f | camera moved from %.1f %.1f %.1f to eye %.1f %.1f %.1f (%.1f units)", s_frame, hp.x, hp.y, hp.z, old.x, old.y, old.z, eye.x, eye.y, eye.z,
+							 sqrtf((eye.x - old.x) * (eye.x - old.x) + (eye.y - old.y) * (eye.y - old.y) + (eye.z - old.z) * (eye.z - old.z)));
+				}
+			}
+			__except(EXCEPTION_EXECUTE_HANDLER) { _MESSAGE("eye-cam: exception - eye camera disabled"); s_bad = true; g_cfg.eyeCam = 0; }
+		}
+		static void Forget() { s_root = NULL; s_head = NULL; s_face = NULL; s_hidden = false; }
+	}
+
+	// Inercia dos bracos em 1a pessoa: ideia do FP Inertia (MIT), reescrita para o LE. Uma mola criticamente amortecida segue a velocidade
+	// angular da camara e roda o osso da coluna do esqueleto de 1a pessoa (os bracos atrasam-se em relacao a vista).
+	namespace FpInertia
+	{
+		typedef void (__fastcall * UpdFn)(void * self, void * edx, void * arg);
+		typedef void (__thiscall * UpdateNodeFn)(void * node, void * ctx);
+		static UpdFn s_orig = NULL; static bool s_installed = false, s_bad = false;
+		static NiNode * s_fpRoot = NULL; static NiAVObject * s_spine = NULL;
+		static float s_off[3] = { 0, 0, 0 }, s_vel[3] = { 0, 0, 0 };
+		static float s_prevYaw = 0, s_prevPitch = 0; static double s_prevT = 0; static bool s_havePrev = false;
+		static bool s_applied = false; static float s_saved[9], s_written[9]; static int s_logN = 0; static unsigned s_frames = 0, s_reset = 0;
+
+		static void Resolve(NiNode * root)
+		{
+			s_fpRoot = root; s_spine = NULL; s_applied = false;
+			NiNode * stack[96]; int sp = 0, visited = 0;
+			stack[sp++] = root;
+			while(sp > 0 && visited < 600)
+			{
+				NiNode * nd = stack[--sp]; ++visited;
+				if(nd->m_name && !s_spine && (strstr(nd->m_name, "Spn2") || strstr(nd->m_name, "Spine2"))) s_spine = nd;
+				const NiTArray<NiAVObject *> & ch = nd->m_children;
+				for(UInt16 i = 0; i < ch.m_emptyRunStart && sp < 94; ++i)
+				{
+					NiAVObject * c = ch.m_data[i];
+					if(!c) continue;
+					NiNode * cn = c->GetAsNiNode();
+					if(cn) stack[sp++] = cn;
+				}
+			}
+			_MESSAGE("fp-inertia: first-person skeleton resolved | spine node %s", s_spine ? s_spine->m_name : "NOT FOUND");
+		}
+		static void Mat(float * m, float rx, float ry, float rz)		// matriz de Euler XYZ (a mesma convencao do FP Inertia)
+		{
+			const float cx = cosf(rx), sx = sinf(rx), cy = cosf(ry), sy = sinf(ry), cz = cosf(rz), sz = sinf(rz);
+			m[0] = cy * cz; m[1] = -cy * sz; m[2] = sy;
+			m[3] = sx * sy * cz + cx * sz; m[4] = -sx * sy * sz + cx * cz; m[5] = -sx * cy;
+			m[6] = -cx * sy * cz + sx * sz; m[7] = cx * sy * sz + sx * cz; m[8] = cx * cy;
+		}
+		static void Restore()
+		{
+			if(!s_applied || !s_spine) { s_applied = false; return; }
+			float * cur = (float *)((UInt8 *)s_spine + 0x20);
+			bool same = true;
+			for(int i = 0; i < 9; ++i) if(fabsf(cur[i] - s_written[i]) > 0.0005f) { same = false; break; }
+			if(same) for(int i = 0; i < 9; ++i) cur[i] = s_saved[i];
+			s_applied = false;
+		}
+		static void Step()
+		{
+			if(!g_gameLive || s_bad) return;
+			PlayerCharacter * pc = Engine::Player();
+			if(!pc) return;
+			NiNode * fp = pc->GetNiRootNode(1);
+			if(!fp) return;
+			if(fp != s_fpRoot) Resolve(fp);
+			if(!s_spine) return;
+			if(!g_cfg.fpInertia) { if(s_applied) Restore(); s_havePrev = false; return; }
+			// 1. desfaz a nossa escrita anterior, se a animacao a deixou ficar
+			Restore();
+			// 2. velocidade angular da camara
+			float o[3], d[3];
+			if(!CameraRay(pc, o, d)) return;
+			const float yaw = atan2f(d[0], d[1]);
+			const float pitch = asinf(d[2] > 1.0f ? 1.0f : (d[2] < -1.0f ? -1.0f : d[2]));
+			const double t = QpcSec();
+			float dt = (float)(t - s_prevT);
+			if(!s_havePrev || dt <= 0.0005f || dt > 0.25f) { s_havePrev = true; s_prevYaw = yaw; s_prevPitch = pitch; s_prevT = t; return; }
+			float yv = WrapPi(yaw - s_prevYaw) / dt, pv = (pitch - s_prevPitch) / dt;
+			s_prevYaw = yaw; s_prevPitch = pitch; s_prevT = t;
+			if(yv > 20.0f) yv = 20.0f; if(yv < -20.0f) yv = -20.0f; if(pv > 20.0f) pv = 20.0f; if(pv < -20.0f) pv = -20.0f;
+			const float k = g_cfg.fpInertiaStrength / 100.0f * (g_cfg.fpInertiaInvert ? -1.0f : 1.0f);
+			const float tgt[3] = { -pv * 0.05f * k, -yv * 0.04f * k, -yv * 0.03f * k };
+			// 3. mola criticamente amortecida (w = 12 rad/s), em passos de no maximo 8 ms
+			const float w = 12.0f;
+			int steps = (int)(dt / 0.008f) + 1; if(steps > 6) steps = 6;
+			const float h = dt / (float)steps;
+			for(int s = 0; s < steps; ++s)
+				for(int a = 0; a < 3; ++a)
+				{
+					const float acc = w * w * (tgt[a] - s_off[a]) - 2.0f * w * s_vel[a];
+					s_vel[a] += acc * h; s_off[a] += s_vel[a] * h;
+					if(s_off[a] > 0.09f) { s_off[a] = 0.09f; s_vel[a] = 0.0f; } if(s_off[a] < -0.09f) { s_off[a] = -0.09f; s_vel[a] = 0.0f; }
+				}
+			if(fabsf(s_off[0]) + fabsf(s_off[1]) + fabsf(s_off[2]) < 0.0002f) return;
+			// 4. aplica: local = local * R(offset)
+			float * cur = (float *)((UInt8 *)s_spine + 0x20);
+			float R[9], N[9];
+			Mat(R, s_off[0], s_off[1], s_off[2]);
+			for(int i = 0; i < 9; ++i) s_saved[i] = cur[i];
+			for(int r = 0; r < 3; ++r) for(int c = 0; c < 3; ++c) N[r * 3 + c] = cur[r * 3 + 0] * R[0 * 3 + c] + cur[r * 3 + 1] * R[1 * 3 + c] + cur[r * 3 + 2] * R[2 * 3 + c];
+			for(int i = 0; i < 9; ++i) { cur[i] = N[i]; s_written[i] = N[i]; }
+			s_applied = true;
+			struct { float delta; UInt32 flags; } c0 = { 0.0f, 1 };
+			((UpdateNodeFn)0x00AAF320)(s_spine, &c0);
+			++s_frames;
+			if(s_logN < 8) { ++s_logN; _MESSAGE("fp-inertia: applied | camera velocity yaw %.2f pitch %.2f rad/s | offset %.4f %.4f %.4f", yv, pv, s_off[0], s_off[1], s_off[2]); }
+		}
+		static void __fastcall Hook(void * self, void * edx, void * arg)
+		{
+			s_orig(self, edx, arg);
+			if(s_bad) return;
+			if(!g_cfg.fpInertia && !s_applied) return;
+			__try { Step(); }
+			__except(EXCEPTION_EXECUTE_HANDLER) { s_bad = true; s_applied = false; g_cfg.fpInertia = 0; _MESSAGE("fp-inertia: exception - disabled"); }
+		}
+		static void Install()
+		{
+			if(s_installed) return;
+			void ** slot = (void **)(0x010E30C8 + 3 * 4);			// FirstPersonState::OnUpdate
+			__try
+			{
+				const UInt32 cur = *(UInt32 *)slot;
+				if(cur < 0x00401000 || cur >= 0x0106B000) { _MESSAGE("fp-inertia: vtable slot points outside the game (%08X) - not installed", (unsigned)cur); return; }
+				DWORD old = 0;
+				if(!VirtualProtect(slot, 4, PAGE_READWRITE, &old)) { _MESSAGE("fp-inertia: VirtualProtect failed"); return; }
+				s_orig = (UpdFn)cur; *slot = (void *)&Hook;
+				VirtualProtect(slot, 4, old, &old);
+				s_installed = true;
+				_MESSAGE("fp-inertia: FirstPersonState::OnUpdate hooked (was %08X)", (unsigned)cur);
+			}
+			__except(EXCEPTION_EXECUTE_HANDLER) { _MESSAGE("fp-inertia: exception while installing"); }
+		}
+		static void Forget() { s_fpRoot = NULL; s_spine = NULL; s_applied = false; s_havePrev = false; s_off[0] = s_off[1] = s_off[2] = 0; s_vel[0] = s_vel[1] = s_vel[2] = 0; }
+	}
+
 	namespace AvMod
 	{
 		static const UInt32 kSpeedMult = 30;
@@ -8411,14 +8717,15 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 			}
 			g_have = false;
 		}
-		// marcha do jogador pelos estados do ActorState (jogador + 0x68): 0x40 correr, 0x80 andar, 0x100 sprint, 0x200 sneak, 0x400 nadar
+		// marcha do jogador pelos estados do ActorState (jogador + 0x68): 0x40 andar, 0x80 correr, 0x100 sprint, 0x200 sneak, 0x400 nadar
+		// (v0.40.0: corrigido; nos registos o movimento normal aparecia sempre como 0x80 = correr)
 		static float GaitPercent(UInt32 fl, const char *& name)
 		{
 			if(fl & 0x400) { name = "swim"; return g_cfg.speedSwim; }
 			if(fl & 0x200) { name = "sneak"; return g_cfg.speedSneak; }
 			if(fl & 0x100) { name = "sprint"; return g_cfg.speedSprint; }
-			if(fl & 0x80)  { name = "walk"; return g_cfg.speedWalk; }
-			if(fl & 0x40)  { name = "run"; return g_cfg.speedRun; }
+			if(fl & 0x80)  { name = "run"; return g_cfg.speedRun; }
+			if(fl & 0x40)  { name = "walk"; return g_cfg.speedWalk; }
 			name = "idle"; return 100.0f;
 		}
 		static float s_moveBase = 0.0f, s_moveApplied = 0.0f; static int s_moveOk = -1;
@@ -8469,7 +8776,7 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 				if(fl != g_lastFlags)
 				{
 					g_lastFlags = fl;
-					if(g_logN++ < 60) _MESSAGE("movement-values: gait flags %08X -> %s | speed %.1f", (unsigned)(fl & 0x7C0), gn, target);
+					if(g_logN++ < 400) _MESSAGE("movement-values: gait flags %08X -> %s | speed %.1f", (unsigned)(fl & 0x7C0), gn, target);
 				}
 			}
 			__except(EXCEPTION_EXECUTE_HANDLER) { _MESSAGE("movement-values: exception while applying - disabled"); g_cfg.speedPercent = g_cfg.speedWalk = g_cfg.speedRun = g_cfg.speedSprint = g_cfg.speedSneak = g_cfg.speedSwim = 100.0f; g_have = false; }
@@ -8491,6 +8798,7 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 				LoadConfig();
 				NordicSettings::Refresh();
 				if(g_cfg.behaviorTrace) BhvScan::InstallTrace();
+				FpInertia::Install();
 				if(g_cfg.behaviorVtable) BhvScan::InstallVtables();
 				if(g_cfg.behaviorScan) { HANDLE bh = CreateThread(NULL, 0, BhvScan::Thread, NULL, 0, NULL); if(bh) CloseHandle(bh); }
 				
@@ -8512,7 +8820,7 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 				break;
 
 			case SKSEMessagingInterface::kMessage_PreLoadGame:
-				AvMod::Forget();
+				AvMod::Forget(); EyeCam::Forget(); FpInertia::Forget();
 				g_gameLive = 0;
 				DU_MoveClearInput();		// teclas "presas" de um jogo anterior
 				g_envFilterReset = 1;
@@ -8580,6 +8888,8 @@ void __cdecl DU_AfterCameraUpdate()
 	if(g_fastHold) { InterlockedIncrement(&g_hookHolds); HoldStepOnce(); }
 	ApplyQueuedBodyYaw();
 	ApplyCameraHookWrites();
+	OscDiag::Sample();
+	EyeCam::Step();
 }
 bool __cdecl DU_MoveAllowed()
 {
