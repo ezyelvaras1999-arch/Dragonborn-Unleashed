@@ -223,6 +223,9 @@ namespace
 		int		oscDiag;			// v0.40.0: 1 = diagnostico automatico da oscilacao do corpo (so regista; nao altera nada)
 		int		eyeCam;				// v0.40.0 EXPERIMENTAL: 1 = a camara de 3a pessoa fica nos olhos (corpo visivel)
 		int		eyeCamHideHead;		// v0.40.0: 1 = esconde a cara/cabelo enquanto a camara esta nos olhos
+		float	eyeCamNear;			// v0.41.0: fNearDistance enquanto a camara esta nos olhos (evita ver o interior da cabeca)
+		int		eyeCamClearAuto;	// v0.41.0: 1 = no modo olhos poe a 0 o campo 0xB5 do estado de 3a pessoa (troca automatica para a 1a pessoa)
+		int		aimStableYaw;		// v0.41.0: 1 = o corpo encara o CENTRO do alvo (estavel), nao o no do esqueleto mais perto (que saltava com a animacao)
 		float	eyeCamFwd;			// v0.40.0: desvio dos olhos para a frente (unidades do jogo)
 		float	eyeCamUp;			// v0.40.0: desvio dos olhos para cima
 		int		fpInertia;			// v0.40.0 EXPERIMENTAL: 1 = inercia dos bracos em 1a pessoa
@@ -455,6 +458,9 @@ namespace
 		{ "OscDiag",				'i', &g_cfg.oscDiag,			1.0f },
 		{ "EyeCam",				'i', &g_cfg.eyeCam,				0.0f },
 		{ "EyeCamHideHead",		'i', &g_cfg.eyeCamHideHead,	1.0f },
+		{ "EyeCamNear",			'f', &g_cfg.eyeCamNear,			5.0f },
+		{ "EyeCamClearAutoSwitch",	'i', &g_cfg.eyeCamClearAuto,	1.0f },
+		{ "AimStableYaw",			'i', &g_cfg.aimStableYaw,		1.0f },
 		{ "EyeCamForward",		'f', &g_cfg.eyeCamFwd,			8.0f },
 		{ "EyeCamUp",				'f', &g_cfg.eyeCamUp,			8.0f },
 		{ "FpInertia",				'i', &g_cfg.fpInertia,			0.0f },
@@ -791,6 +797,8 @@ namespace
 		if(g_cfg.jumpHeightMult > 4.0f) g_cfg.jumpHeightMult = 4.0f;
 		if(g_cfg.jumpMoveMult < 0.0f) g_cfg.jumpMoveMult = 0.0f;
 		if(g_cfg.jumpMoveMult > 4.0f) g_cfg.jumpMoveMult = 4.0f;
+		if(g_cfg.eyeCamNear < 1.0f) g_cfg.eyeCamNear = 1.0f;
+		if(g_cfg.eyeCamNear > 15.0f) g_cfg.eyeCamNear = 15.0f;
 		if(g_cfg.eyeCamFwd < -10.0f) g_cfg.eyeCamFwd = -10.0f;
 		if(g_cfg.eyeCamFwd > 25.0f) g_cfg.eyeCamFwd = 25.0f;
 		if(g_cfg.eyeCamUp < -10.0f) g_cfg.eyeCamUp = -10.0f;
@@ -1432,13 +1440,16 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 			const int n = CollectPoints(actor, pts, 128, chestPos, &hasChest);
 			float nd = cdist, nx = pos.x, ny = pos.y, nz = pos.z;
 			float c[3] = { pos.x, pos.y, pos.z + g_cfg.aimHeight };
+			float bodyExtent = 0.0f;
 			if(n >= 3)
 			{
 				nd = 1e30f;
 				float sx = 0.0f, sy = 0.0f, zmin = 1e30f, zmax = -1e30f;
+				float xlo = 1e30f, xhi = -1e30f, ylo = 1e30f, yhi = -1e30f;
 				for(int q = 0; q < n; ++q)
 				{
 					const float qx = pts[q * 3], qy = pts[q * 3 + 1], qz = pts[q * 3 + 2];
+					if(qx < xlo) xlo = qx; if(qx > xhi) xhi = qx; if(qy < ylo) ylo = qy; if(qy > yhi) yhi = qy;
 					const float ddx = qx - me.x, ddy = qy - me.y;
 					const float dd = sqrtf(ddx * ddx + ddy * ddy);
 					if(dd < nd) { nd = dd; nx = qx; ny = qy; nz = qz; }
@@ -1449,6 +1460,7 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 				c[0] = sx / n; c[1] = sy / n; c[2] = zmin + 0.65f * (zmax - zmin);		// tronco, nao a media dos ossos
 				if(hasChest) { c[0] = chestPos[0]; c[1] = chestPos[1]; c[2] = chestPos[2]; }
 				c[2] += g_cfg.aimAdjust;
+				bodyExtent = ((xhi - xlo) > (yhi - ylo)) ? (xhi - xlo) : (yhi - ylo);
 			}
 
 			if(dbg && dbgLines < 8)
@@ -1462,6 +1474,13 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 
 			// Guinada para a parte mais perto (se estiver colada ao jogador, para o centro, para nao tremer).
 			float yaw = (nd > 25.0f) ? atan2f(nx - me.x, ny - me.y) : atan2f(c[0] - me.x, c[1] - me.y);
+			// v0.41.0: o no mais perto mudava com a animacao de combate (mao, ombro, arma) e o yaw saltava 3 a 15 graus de perto (log do zip O).
+			// Corpos normais: o corpo encara a posicao da referencia do alvo (nao depende da animacao). So criaturas enormes mantem o no mais perto.
+			if(g_cfg.aimStableYaw && bodyExtent < 350.0f)
+			{
+				const float rx = pos.x - me.x, ry = pos.y - me.y;
+				if(rx * rx + ry * ry > 25.0f) yaw = atan2f(rx, ry);
+			}
 			const float off = fabsf(WrapPi(yaw - facing));
 
 			float score;
@@ -7421,10 +7440,13 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 					else retargetCandidateId = 0;
 					if(acceptTarget)
 					{
+						const bool sameTargetAsBefore = (tid == g_lastTargetId);
 						if(g_cfg.verbose || tid != g_lastTargetId)
 							_MESSAGE("target: formID %08X, yaw %.0f deg, pitch %.0f deg", tid, ty * 180.0f / kPi, tp * 180.0f / kPi);
 						g_lastTargetId = tid;
-						g_targetYaw = ty; g_targetPitchUp = tp; g_targetHandle = (LONG)th;
+						// v0.41.0: zona morta de 0,7 graus para o mesmo alvo (o corpo nao reage a micro-variacoes)
+						if(!(g_cfg.aimStableYaw && sameTargetAsBefore && fabsf(WrapPi(ty - g_targetYaw)) < 0.012f)) g_targetYaw = ty;
+						g_targetPitchUp = tp; g_targetHandle = (LONG)th;
 						retargetCandidateId = 0;
 					}
 				}
@@ -8197,6 +8219,8 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 		AcquireAndTurn(g_cfg.holdMs, true);
 	}
 
+	volatile DWORD g_wheelInTick = 0;		// v0.41.0: ultima vez que a roda do rato foi para a frente (aproximar)
+	namespace EyeCam { bool IsOn(); void WheelOut(); void Watch(); }
 	class InputSink : public BSTEventSink<InputEvent>
 	{
 	public:
@@ -8290,6 +8314,12 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 					else if(MatchKey((UInt32)e->deviceType, (int)button->keyMask, g_cfg.lockSwitchKey)) LockSwitch();
 				}
 
+				// v0.41.0: roda do rato e modo olhos: aproximar (codigo 8) regista-se e, com o modo ligado, nao passa ao jogo; afastar (9) sai do modo olhos
+				if(pressedNow && g_cfg.eyeCam && e->deviceType == kDeviceType_Mouse && (button->keyMask == 8 || button->keyMask == 9) && !(g_shiftHeld && (g_active || g_lockOwn)) && !MenuBlocksInput())
+				{
+					if(button->keyMask == 8) { g_wheelInTick = GetTickCount(); if(EyeCam::IsOn()) { *(float *)&button->flags = 0.0f; continue; } }
+					else if(EyeCam::IsOn()) { EyeCam::WheelOut(); *(float *)&button->flags = 0.0f; continue; }
+				}
 				// Shift + roda do rato: ajusta a altura do ponto de mira (em combate / com lock). Tenta tirar o evento ao zoom.
 				if(pressedNow && g_cfg.aimAdjustWheel && e->deviceType == kDeviceType_Mouse && g_shiftHeld && (g_active || g_lockOwn) && !MenuBlocksInput())
 				{
@@ -8470,10 +8500,107 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 
 	namespace EyeCam
 	{
+		// v0.41.0: o modo "olhos" SUBSTITUI a 1a pessoa. Quando o jogo tenta entrar na 1a pessoa (roda do rato ate ao fim, tecla POV...) voltamos logo
+		// a 3a pessoa com o zoom no minimo e a camara no osso da cabeca; a roda para tras (ou o POV) sai para a 3a pessoa normal.
+		// Os campos do estado de 3a pessoa seguem a rotina ForceThirdPersonSmooth do jogo: 0x54 zoom de destino, 0x58 zoom actual,
+		// 0x64 zoom guardado antes da 1a pessoa, 0xB5 troca automatica para a 1a pessoa.
 		struct Ctx { float delta; UInt32 flags; };
 		typedef void (__thiscall * UpdateNodeFn)(void * node, Ctx * ctx);
+		typedef UInt32 (__thiscall * SetStateFn)(void * cam, void * state);
+		typedef void (__fastcall * StartFn)(void * self, void * edx);
+		static StartFn s_origStart = NULL;
 		static NiNode * s_root = NULL; static NiAVObject * s_head = NULL; static NiAVObject * s_face = NULL;
-		static bool s_bad = false, s_hidden = false; static int s_logN = 0; static unsigned s_frame = 0;
+		static volatile LONG s_eye = 0, s_pendingMode = 0, s_taskQueued = 0;
+		static bool s_bad = false, s_hidden = false, s_nearOn = false, s_nearTried = false;
+		static float s_lastGood = 0.0f, s_nearOrig = 0.0f; static float * s_nearPtr = NULL;
+		static int s_logN = 0, s_trLog = 0, s_autoLog = 0; static unsigned s_frame = 0;
+		static DWORD s_fpTicks[6] = { 0, 0, 0, 0, 0, 0 }; static unsigned s_fpN = 0; static DWORD s_suspendUntil = 0;
+
+		bool IsOn() { return s_eye != 0; }
+		static UInt8 * Tps()
+		{
+			PlayerCamera * cam = PlayerCamera::GetSingleton();
+			return cam ? *(UInt8 **)((UInt8 *)cam + 0x6C + 9 * 4) : NULL;		// cameraStates[ThirdPerson2]
+		}
+		static float ZoomBack(UInt8 * tps)
+		{
+			if(_finite(s_lastGood) && s_lastGood > 0.05f) return s_lastGood;
+			const float u = *(float *)(tps + 0x64);
+			if(_finite(u) && u > 0.05f && u < 1000.0f) return u;
+			return 0.0f;
+		}
+		static void LogFields(const char * why, UInt8 * tps)
+		{
+			if(!tps || s_trLog >= 24) return;
+			++s_trLog;
+			_MESSAGE("eye-cam: %s | zoom dst(0x54) %.3f cur(0x58) %.3f saved(0x64) %.3f | B4 %u B5 %u | lastGood %.3f | wheel-in %lu ms ago", why, *(float *)(tps + 0x54), *(float *)(tps + 0x58), *(float *)(tps + 0x64),
+					 (unsigned)tps[0xB4], (unsigned)tps[0xB5], s_lastGood, (unsigned long)(GetTickCount() - g_wheelInTick));
+		}
+		static void DoTransition(int mode)		// 1 = entrar, 2 = sair (corre no fio principal do jogo)
+		{
+			__try
+			{
+				PlayerCamera * cam = PlayerCamera::GetSingleton();
+				UInt8 * tps = Tps();
+				if(!cam || !tps) return;
+				float * f = (float *)tps;
+				if((UInt8 *)cam->cameraState != tps)
+				{
+					// replica da rotina ForceThirdPersonSmooth do jogo: posicao base e zoom actual no minimo
+					f[0x48 / 4] = f[0x3C / 4]; f[0x4C / 4] = f[0x40 / 4]; f[0x50 / 4] = f[0x44 / 4];
+					f[0x58 / 4] = -0.2f;
+				}
+				if(mode == 1) f[0x54 / 4] = -0.2f;
+				else { const float z = ZoomBack(tps); if(z > 0.0f) f[0x54 / 4] = z; }
+				tps[0xB5] = 0;
+				if((UInt8 *)cam->cameraState != tps) ((SetStateFn)0x006533D0)(cam, tps);
+				LogFields(mode == 1 ? "entered eye mode" : "left eye mode (POV)", tps);
+			}
+			__except(EXCEPTION_EXECUTE_HANDLER) { _MESSAGE("eye-cam: exception in the camera state change - eye camera disabled"); s_bad = true; s_eye = 0; g_cfg.eyeCam = 0; }
+		}
+		class TransTask : public TaskDelegate
+		{
+		public:
+			virtual void Run(void) { InterlockedExchange(&s_taskQueued, 0); const LONG m = InterlockedExchange(&s_pendingMode, 0); if(m) DoTransition((int)m); }
+			virtual void Dispose(void) { delete this; }
+		};
+		static void Queue(int mode)
+		{
+			InterlockedExchange(&s_pendingMode, mode);
+			if(g_taskIface && InterlockedExchange(&s_taskQueued, 1) == 0) g_taskIface->AddTask(new TransTask());
+		}
+		// FirstPersonState::OnStateStart: o jogo entrou na 1a pessoa. Nao deixamos: voltamos a 3a pessoa (modo olhos) ou saimos do modo olhos.
+		static void __fastcall HookStart(void * self, void * edx)
+		{
+			s_origStart(self, edx);
+			if(!g_cfg.eyeCam || s_bad || !g_gameLive) return;
+			const DWORD now = GetTickCount();
+			if((LONG)(now - s_suspendUntil) < 0) return;
+			s_fpTicks[s_fpN % 6] = now; ++s_fpN;
+			if(s_fpN >= 6 && (DWORD)(now - s_fpTicks[s_fpN % 6]) < 1000)
+			{
+				s_suspendUntil = now + 3000; s_eye = 0;
+				_MESSAGE("eye-cam: the game keeps switching to first person (6 times in under 1 s) - eye mode paused for 3 s");
+				LogFields("loop guard", Tps());
+				return;
+			}
+			const bool wheel = (DWORD)(now - g_wheelInTick) < 400;
+			const int mode = (s_eye && !wheel) ? 2 : 1;		// em modo olhos sem roda a empurrar = tecla POV = sair
+			s_eye = (mode == 1) ? 1 : 0;
+			LogFields(mode == 1 ? "first person requested -> eye mode" : "first person requested -> leaving eye mode", Tps());
+			Queue(mode);
+		}
+		void WheelOut()		// a roda foi para tras com o modo olhos ligado: sai para a 3a pessoa normal, no zoom que tinhas
+		{
+			if(!s_eye) return;
+			s_eye = 0;
+			__try
+			{
+				UInt8 * tps = Tps();
+				if(tps) { const float z = ZoomBack(tps); if(z > 0.0f) *(float *)(tps + 0x54) = z; tps[0xB5] = 0; LogFields("left eye mode (wheel)", tps); }
+			}
+			__except(EXCEPTION_EXECUTE_HANDLER) { }
+		}
 
 		static void Resolve(NiNode * root)
 		{
@@ -8501,38 +8628,57 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 		}
 		static void SetFaceHidden(bool hide)
 		{
-			if(!s_face) return;
+			if(!s_face) { s_hidden = false; return; }
 			UInt32 * fl = (UInt32 *)((UInt8 *)s_face + 0x98);
 			if(hide) *fl |= 1; else *fl &= ~1u;
 			s_hidden = hide;
 		}
+		static void SetNear(bool on)
+		{
+			if(!s_nearTried) { s_nearTried = true; s_nearPtr = FindIniSettingValue("fNearDistance:Display"); if(s_nearPtr) { s_nearOrig = *s_nearPtr; _MESSAGE("eye-cam: fNearDistance found (game value %.1f)", s_nearOrig); } else _MESSAGE("eye-cam: fNearDistance not found"); }
+			if(!s_nearPtr) return;
+			if(on) { *s_nearPtr = g_cfg.eyeCamNear; s_nearOn = true; }
+			else if(s_nearOn) { *s_nearPtr = s_nearOrig; s_nearOn = false; }
+		}
+		// Corre uma vez por frame no gancho da camara de 3a pessoa.
 		static void Step()
 		{
 			if(s_bad || !g_gameLive) return;
-			const bool want = g_cfg.eyeCam != 0;
-			if(!want && !s_hidden) return;
 			__try
 			{
+				UInt8 * tps = Tps();
+				UInt8 * cs = ThirdPersonStatePtr();
+				// zoom normal (para voltar a ele ao sair do modo olhos)
+				if(cs && !s_eye) { const float z = *(float *)(cs + 0x58); if(_finite(z) && z > 0.05f && z < 1000.0f) s_lastGood = z; }
+				if(!g_cfg.eyeCam)
+				{
+					if(s_eye) { s_eye = 0; if(tps) { const float z = ZoomBack(tps); if(z > 0.0f) *(float *)(tps + 0x54) = z; } }
+					if(s_hidden) SetFaceHidden(false);
+					SetNear(false);
+					return;
+				}
 				PlayerCharacter * pc = Engine::Player();
 				if(!pc) return;
+				if(!s_eye) { if(s_hidden) SetFaceHidden(false); SetNear(false); return; }
+				if(!cs) return;
+				if(g_cfg.eyeCamClearAuto && cs[0xB5]) { cs[0xB5] = 0; if(s_autoLog < 5) { ++s_autoLog; _MESSAGE("eye-cam: automatic switch to first person cancelled (B5 was set)"); } }
 				NiNode * root = pc->GetNiNode();
 				if(!root) return;
 				if(root != s_root) Resolve(root);
-				if(!want || !g_cfg.eyeCamHideHead) { if(s_hidden) SetFaceHidden(false); if(!want) return; }
-				else if(!s_hidden) SetFaceHidden(true);
+				if(g_cfg.eyeCamHideHead) { if(!s_hidden) SetFaceHidden(true); } else if(s_hidden) SetFaceHidden(false);
+				SetNear(true);
 				if(!s_head) return;
 				PlayerCamera * cam = PlayerCamera::GetSingleton();
 				if(!cam || !cam->cameraNode) return;
 				UInt8 * cn = (UInt8 *)cam->cameraNode;
 				NiTransform * lt = (NiTransform *)(cn + 0x20);
 				NiTransform * wt = (NiTransform *)(cn + 0x54);
-				// verificacao de seguranca: o no da camara tem de estar no referencial do mundo (local == mundo)
 				{
 					const float ex = lt->pos.x - wt->pos.x, ey = lt->pos.y - wt->pos.y, ez = lt->pos.z - wt->pos.z;
 					if(ex * ex + ey * ey + ez * ez > 4.0f)
 					{
 						_MESSAGE("eye-cam: the camera node is not in world space (local %.1f %.1f %.1f vs world %.1f %.1f %.1f) - eye camera disabled", lt->pos.x, lt->pos.y, lt->pos.z, wt->pos.x, wt->pos.y, wt->pos.z);
-						s_bad = true; SetFaceHidden(false); return;
+						s_bad = true; s_eye = 0; SetFaceHidden(false); SetNear(false); return;
 					}
 				}
 				const NiPoint3 hp = s_head->m_worldTransform.pos;
@@ -8543,7 +8689,7 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 				const float fx = dl > 0.01f ? d[0] / dl : 0.0f, fy = dl > 0.01f ? d[1] / dl : 1.0f;
 				NiPoint3 eye; eye.x = hp.x + fx * g_cfg.eyeCamFwd; eye.y = hp.y + fy * g_cfg.eyeCamFwd; eye.z = hp.z + g_cfg.eyeCamUp;
 				const float rx = eye.x - pp.x, ry = eye.y - pp.y, rz = eye.z - pp.z;
-				if(!(rx == rx) || !(rz == rz) || rx * rx + ry * ry + rz * rz > 400.0f * 400.0f) return;		// cabeca ainda fora do sitio (carregamento)
+				if(!(rx == rx) || !(rz == rz) || rx * rx + ry * ry + rz * rz > 400.0f * 400.0f) return;
 				const NiPoint3 old = wt->pos;
 				lt->pos = eye; wt->pos = eye;
 				Ctx c; c.delta = 0.0f; c.flags = 1;
@@ -8552,13 +8698,54 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 				if(s_logN < 12 || (s_frame % 1500) == 0)
 				{
 					if(s_logN < 40) ++s_logN;
-					_MESSAGE("eye-cam: frame %u | head bone %.1f %.1f %.1f | camera moved from %.1f %.1f %.1f to eye %.1f %.1f %.1f (%.1f units)", s_frame, hp.x, hp.y, hp.z, old.x, old.y, old.z, eye.x, eye.y, eye.z,
-							 sqrtf((eye.x - old.x) * (eye.x - old.x) + (eye.y - old.y) * (eye.y - old.y) + (eye.z - old.z) * (eye.z - old.z)));
+					_MESSAGE("eye-cam: frame %u | head bone %.1f %.1f %.1f | camera moved from %.1f %.1f %.1f to eye %.1f %.1f %.1f | zoom dst %.3f cur %.3f", s_frame, hp.x, hp.y, hp.z, old.x, old.y, old.z, eye.x, eye.y, eye.z,
+							 *(float *)(cs + 0x54), *(float *)(cs + 0x58));
 				}
 			}
-			__except(EXCEPTION_EXECUTE_HANDLER) { _MESSAGE("eye-cam: exception - eye camera disabled"); s_bad = true; g_cfg.eyeCam = 0; }
+			__except(EXCEPTION_EXECUTE_HANDLER) { _MESSAGE("eye-cam: exception - eye camera disabled"); s_bad = true; s_eye = 0; g_cfg.eyeCam = 0; }
 		}
-		static void Forget() { s_root = NULL; s_head = NULL; s_face = NULL; s_hidden = false; }
+		// Chamado fora do gancho de 3a pessoa (fio de 100 ms): se a camara ja nao esta em 3a pessoa (cavalo, dragao, mira de ferro...), o modo olhos acaba.
+		static volatile LONG s_unhideReq = 0;
+		class UnhideTask : public TaskDelegate
+		{
+		public:
+			virtual void Run(void) { if(InterlockedExchange(&s_unhideReq, 0)) { __try { if(s_hidden) SetFaceHidden(false); SetNear(false); } __except(EXCEPTION_EXECUTE_HANDLER) { } } }
+			virtual void Dispose(void) { delete this; }
+		};
+		void Watch()
+		{
+			if(!s_eye && !s_hidden && !s_nearOn) return;
+			PlayerCamera * cam = PlayerCamera::GetSingleton();
+			if(!cam || !cam->cameraState) return;
+			const UInt32 id = (UInt32)cam->cameraState->stateId;
+			if(id == 8 || id == 9) return;
+			if(id == 0) return;			// 1a pessoa vanilla (o gancho de entrada trata disto)
+			static DWORD s_since = 0; static UInt32 s_lastId = 0xFFFFFFFF;
+			const DWORD now = GetTickCount();
+			if(id != s_lastId) { s_lastId = id; s_since = now; return; }
+			if((DWORD)(now - s_since) < 300) return;			// estado novo e estavel
+			s_eye = 0;
+			if(g_taskIface && InterlockedExchange(&s_unhideReq, 1) == 0) g_taskIface->AddTask(new UnhideTask());
+		}
+		static void Install()
+		{
+			static bool s_inst = false;
+			if(s_inst) return;
+			void ** slot = (void **)(0x010E30C8 + 1 * 4);			// FirstPersonState::OnStateStart
+			__try
+			{
+				const UInt32 cur = *(UInt32 *)slot;
+				if(cur < 0x00401000 || cur >= 0x0106B000) { _MESSAGE("eye-cam: FirstPersonState::OnStateStart slot points outside the game (%08X) - not installed", (unsigned)cur); return; }
+				DWORD old = 0;
+				if(!VirtualProtect(slot, 4, PAGE_READWRITE, &old)) { _MESSAGE("eye-cam: VirtualProtect failed"); return; }
+				s_origStart = (StartFn)cur; *slot = (void *)&HookStart;
+				VirtualProtect(slot, 4, old, &old);
+				s_inst = true;
+				_MESSAGE("eye-cam: FirstPersonState::OnStateStart hooked (was %08X)", (unsigned)cur);
+			}
+			__except(EXCEPTION_EXECUTE_HANDLER) { _MESSAGE("eye-cam: exception while installing"); }
+		}
+		static void Forget() { s_root = NULL; s_head = NULL; s_face = NULL; s_hidden = false; s_eye = 0; s_nearTried = false; s_nearPtr = NULL; s_nearOn = false; }
 	}
 
 	// Inercia dos bracos em 1a pessoa: ideia do FP Inertia (MIT), reescrita para o LE. Uma mola criticamente amortecida segue a velocidade
@@ -8581,7 +8768,7 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 			while(sp > 0 && visited < 600)
 			{
 				NiNode * nd = stack[--sp]; ++visited;
-				if(nd->m_name && !s_spine && (strstr(nd->m_name, "Spn2") || strstr(nd->m_name, "Spine2"))) s_spine = nd;
+				if(nd->m_name && !s_spine && strstr(nd->m_name, "Spn2")) s_spine = nd;		// "NPC Spine2 [Spn2]" (o "HorseSpine2" do esqueleto de 1a pessoa e do cavalo, nao serve)
 				const NiTArray<NiAVObject *> & ch = nd->m_children;
 				for(UInt16 i = 0; i < ch.m_emptyRunStart && sp < 94; ++i)
 				{
@@ -8633,7 +8820,7 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 			s_prevYaw = yaw; s_prevPitch = pitch; s_prevT = t;
 			if(yv > 20.0f) yv = 20.0f; if(yv < -20.0f) yv = -20.0f; if(pv > 20.0f) pv = 20.0f; if(pv < -20.0f) pv = -20.0f;
 			const float k = g_cfg.fpInertiaStrength / 100.0f * (g_cfg.fpInertiaInvert ? -1.0f : 1.0f);
-			const float tgt[3] = { -pv * 0.05f * k, -yv * 0.04f * k, -yv * 0.03f * k };
+			const float tgt[3] = { -pv * 0.02f * k, -yv * 0.015f * k, -yv * 0.01f * k };
 			// 3. mola criticamente amortecida (w = 12 rad/s), em passos de no maximo 8 ms
 			const float w = 12.0f;
 			int steps = (int)(dt / 0.008f) + 1; if(steps > 6) steps = 6;
@@ -8643,7 +8830,7 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 				{
 					const float acc = w * w * (tgt[a] - s_off[a]) - 2.0f * w * s_vel[a];
 					s_vel[a] += acc * h; s_off[a] += s_vel[a] * h;
-					if(s_off[a] > 0.09f) { s_off[a] = 0.09f; s_vel[a] = 0.0f; } if(s_off[a] < -0.09f) { s_off[a] = -0.09f; s_vel[a] = 0.0f; }
+					if(s_off[a] > 0.05f) { s_off[a] = 0.05f; s_vel[a] = 0.0f; } if(s_off[a] < -0.05f) { s_off[a] = -0.05f; s_vel[a] = 0.0f; }
 				}
 			if(fabsf(s_off[0]) + fabsf(s_off[1]) + fabsf(s_off[2]) < 0.0002f) return;
 			// 4. aplica: local = local * R(offset)
@@ -8756,7 +8943,7 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 		static void Tick()
 		{
 			if(!g_gameLive) return;
-			__try { JumpSync(); MoveJumpSync(); } __except(EXCEPTION_EXECUTE_HANDLER) { }
+			__try { JumpSync(); MoveJumpSync(); EyeCam::Watch(); } __except(EXCEPTION_EXECUTE_HANDLER) { }
 			if(GetTickCount() < (DWORD)g_holdUntil) return;
 			const bool active = fabsf(g_cfg.speedPercent - 100.0f) > 0.01f || fabsf(g_cfg.speedWalk - 100.0f) > 0.01f || fabsf(g_cfg.speedRun - 100.0f) > 0.01f
 							 || fabsf(g_cfg.speedSprint - 100.0f) > 0.01f || fabsf(g_cfg.speedSneak - 100.0f) > 0.01f || fabsf(g_cfg.speedSwim - 100.0f) > 0.01f;
@@ -8799,6 +8986,7 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 				NordicSettings::Refresh();
 				if(g_cfg.behaviorTrace) BhvScan::InstallTrace();
 				FpInertia::Install();
+				EyeCam::Install();
 				if(g_cfg.behaviorVtable) BhvScan::InstallVtables();
 				if(g_cfg.behaviorScan) { HANDLE bh = CreateThread(NULL, 0, BhvScan::Thread, NULL, 0, NULL); if(bh) CloseHandle(bh); }
 				

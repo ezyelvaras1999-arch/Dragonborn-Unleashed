@@ -70,6 +70,7 @@ No KHA-OS, carrega numa ação de tecla (por exemplo "Tecla do lock") e prime a 
 
 ## Camara nos olhos e inercia em 1a pessoa (experimental)
 
-- `EyeCam=1`: em 3a pessoa a camara fica nos olhos do personagem (osso da cabeca), com o corpo visivel. Ideia do True First Person Camera (GPL-3.0), reescrita do zero para o LE: nenhum codigo foi copiado.
+- `EyeCam=1`: substitui a 1a pessoa. Ao aproximar a roda ate ao fim (ou com o POV) a camara fica nos olhos do personagem (osso da cabeca), em 3a pessoa, com o corpo visivel; a roda para tras volta a 3a pessoa normal. Ideia do True First Person Camera (GPL-3.0), reescrita do zero para o LE: nenhum codigo foi copiado.
 - `FpInertia=1`: os bracos em 1a pessoa atrasam-se em relacao a vista. Ideia do FP Inertia (MIT, Copyright do autor original), reescrita.
 - `OscDiag=1`: diagnostico automatico da oscilacao do corpo; so escreve no log (linhas `osc-diag:`).
+- `AimStableYaw=1`: o corpo encara o centro do alvo, nao o no do esqueleto mais perto (corrige a oscilacao do corpo a curta distancia).
