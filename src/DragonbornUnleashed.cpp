@@ -234,6 +234,15 @@ namespace
 		int		fpInertia;			// v0.40.0 EXPERIMENTAL: 1 = inercia dos bracos em 1a pessoa
 		float	fpInertiaStrength;	// v0.40.0: intensidade da inercia (%)
 		int		fpInertiaInvert;	// v0.40.0: 1 = inverte o sentido da inercia
+		float	fpInertiaMaxPos;	// v0.43.0: deslocamento maximo (unidades)
+		float	fpInertiaMaxRot;	// v0.43.0: rotacao maxima (graus)
+		float	fpInertiaMove;		// v0.43.0: intensidade da inercia do movimento (%)
+		int		fpInertiaNeedWeapon;	// v0.43.0: 1 = so com arma desembainhada
+		int		horseModern;		// v0.43.0: 1 = cavalo com movimento relativo a camera (FreeCam)
+		float	horseTurnDeg;		// graus por segundo
+		float	horseSmooth;		// suavizacao da viragem (1/s)
+		float	horseStopDeg;		// acima deste angulo o cavalo vira quase parado (0 = nunca)
+		float	horseCurveSlow;	// % que abranda nas curvas apertadas
 		int		softSelect;			// v0.36.0: escolha do soft target: 0 = intencao (cone), 1 = circulo (o mais perto), 2 = misto (circulo + preferencia pela intencao)
 		float	lockBowFollow;		// v0.36.0: frequencia (rad/s) do seguidor criticamente amortecido do corpo com o arco puxado (0 = antigo)
 		float	arrowSpeedMult;		// v0.35.0: multiplicador da velocidade das flechas/virotes (1 = vanilla)
@@ -472,6 +481,15 @@ namespace
 		{ "FpInertia",				'i', &g_cfg.fpInertia,			0.0f },
 		{ "FpInertiaStrength",		'f', &g_cfg.fpInertiaStrength,	100.0f },
 		{ "FpInertiaInvert",		'i', &g_cfg.fpInertiaInvert,	0.0f },
+		{ "FpInertiaMaxOffset",		'f', &g_cfg.fpInertiaMaxPos,	4.0f },
+		{ "FpInertiaMaxRot",		'f', &g_cfg.fpInertiaMaxRot,	6.0f },
+		{ "FpInertiaMove",			'f', &g_cfg.fpInertiaMove,	60.0f },
+		{ "FpInertiaNeedWeapon",	'i', &g_cfg.fpInertiaNeedWeapon,	0.0f },
+		{ "HorseModern",			'i', &g_cfg.horseModern,		1.0f },
+		{ "HorseTurnSpeed",		'f', &g_cfg.horseTurnDeg,		300.0f },
+		{ "HorseTurnSmooth",		'f', &g_cfg.horseSmooth,		10.0f },
+		{ "HorseSharpTurnStop",	'f', &g_cfg.horseStopDeg,		110.0f },
+		{ "HorseCurveSlow",		'f', &g_cfg.horseCurveSlow,	35.0f },
 		{ "SoftSelect",			'i', &g_cfg.softSelect,		2.0f },
 		{ "LockBowFollow",			'f', &g_cfg.lockBowFollow,		18.0f },
 		{ "ArrowSpeedMult",		'f', &g_cfg.arrowSpeedMult,	1.0f },
@@ -813,6 +831,13 @@ namespace
 		if(g_cfg.fpBodyBack > 40.0f) g_cfg.fpBodyBack = 40.0f;
 		if(g_cfg.fpInertiaStrength < 0.0f) g_cfg.fpInertiaStrength = 0.0f;
 		if(g_cfg.fpInertiaStrength > 300.0f) g_cfg.fpInertiaStrength = 300.0f;
+		if(g_cfg.fpInertiaMaxPos < 0.0f) g_cfg.fpInertiaMaxPos = 0.0f; if(g_cfg.fpInertiaMaxPos > 15.0f) g_cfg.fpInertiaMaxPos = 15.0f;
+		if(g_cfg.fpInertiaMaxRot < 0.0f) g_cfg.fpInertiaMaxRot = 0.0f; if(g_cfg.fpInertiaMaxRot > 25.0f) g_cfg.fpInertiaMaxRot = 25.0f;
+		if(g_cfg.fpInertiaMove < 0.0f) g_cfg.fpInertiaMove = 0.0f; if(g_cfg.fpInertiaMove > 300.0f) g_cfg.fpInertiaMove = 300.0f;
+		if(g_cfg.horseTurnDeg < 60.0f) g_cfg.horseTurnDeg = 60.0f; if(g_cfg.horseTurnDeg > 1080.0f) g_cfg.horseTurnDeg = 1080.0f;
+		if(g_cfg.horseSmooth < 2.0f) g_cfg.horseSmooth = 2.0f; if(g_cfg.horseSmooth > 40.0f) g_cfg.horseSmooth = 40.0f;
+		if(g_cfg.horseStopDeg < 0.0f) g_cfg.horseStopDeg = 0.0f; if(g_cfg.horseStopDeg > 179.0f) g_cfg.horseStopDeg = 179.0f;
+		if(g_cfg.horseCurveSlow < 0.0f) g_cfg.horseCurveSlow = 0.0f; if(g_cfg.horseCurveSlow > 90.0f) g_cfg.horseCurveSlow = 90.0f;
 		if(g_cfg.jumpBonus < 0) g_cfg.jumpBonus = 0;
 		if(g_cfg.jumpBonus > 1) g_cfg.jumpBonus = 1;
 		if(g_cfg.jumpClearance < 0.0f) g_cfg.jumpClearance = 0.0f;
@@ -2850,6 +2875,9 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 	int				g_mvRegion = -1, g_mvWord = -1;
 	volatile LONG	g_mvFound = 0, g_mvWant = 0;
 	volatile DWORD	g_mvWantTick = 0;
+	volatile LONG	g_hmWant = 0;					// v0.43.0: cavalo moderno: pede a MvThread para escrever (x, y) no vetor de movimento
+	volatile DWORD	g_hmTick = 0;
+	volatile float	g_hmX = 0.0f, g_hmY = 0.0f;
 	DWORD			g_mvLastLearn = 0;
 	long			g_mvWrites = 0, g_mvSeen = 0, g_mvKept = 0;
 	float			g_mvLastX = 0.0f, g_mvLastY = 0.0f;
@@ -3116,18 +3144,38 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 		__except(EXCEPTION_EXECUTE_HANDLER) { g_mvFound = 0; g_mvLN = 0; g_mvRegion = -1; g_mvWord = -1; }
 	}
 
+	// v0.43.0: escreve (x, y) tal como esta no vetor de movimento aprendido (cavalo: x = 0, y = para a frente / atras).
+	void MvWriteVec(float ix, float iy)
+	{
+		if(!g_mvFound) return;
+		__try
+		{
+			const int cnt = g_mvLN;
+			for(int k = 0; k < cnt; ++k)
+			{
+				int n = 0;
+				UInt32 * b = MvBase(g_mvLR[k], &n);
+				if(!b || g_mvLW[k] + 1 >= n) continue;
+				float * v = (float *)(b + g_mvLW[k]);
+				v[0] = g_mvLS[k] ? iy : ix; v[1] = g_mvLS[k] ? ix : iy;
+			}
+		}
+		__except(EXCEPTION_EXECUTE_HANDLER) { }
+	}
 	void MvRail(float camYaw, float bodyYaw);
 	void MvGuard(float camYaw, float bodyYaw);
 	DWORD WINAPI MvThread(LPVOID)
 	{
 		for(;;)
 		{
-			Sleep((g_mvLearnState || g_mvWant || g_railOn || g_guardMask) ? PerfFastMin() : 16);
+			Sleep((g_mvLearnState || g_mvWant || g_hmWant || g_railOn || g_guardMask) ? PerfFastMin() : 16);
 			if(g_mvLearnState == 1 || g_mvLearnState == 2) { MvLearn(GetTickCount()); continue; }
 			if(g_menuGate) { g_mvHaveLast = 0; continue; }		// v0.26.5: nada de escrever o vetor de movimento com um menu aberto
 			const bool railNow = g_railOn && (DWORD)(GetTickCount() - g_railTick) <= 120;
 			const bool remapNow = g_mvWant && (DWORD)(GetTickCount() - g_mvWantTick) <= 120;
 			const bool guardNow = g_cfg.edgeGuard && g_guardMask && !g_runSupp && !railNow && !g_envOnBeam && (DWORD)(GetTickCount() - g_guardTick) <= 400;		// v0.26.6: na viga mandam o trilho e a paragem no fim
+			const bool hmNow = g_hmWant && (DWORD)(GetTickCount() - g_hmTick) <= 120;
+			if(hmNow) { MvWriteVec(g_hmX, g_hmY); continue; }
 			if(!g_mvFound || (!remapNow && !railNow && !guardNow)) { g_mvHaveLast = 0; continue; }
 			__try
 			{
@@ -8228,6 +8276,7 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 	}
 
 	namespace FpBody { void Leave(); void Watch(); void Frame(); }
+	namespace HorseMove { void Frame(); }
 	class InputSink : public BSTEventSink<InputEvent>
 	{
 	public:
@@ -8709,13 +8758,99 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 
 	// Inercia dos bracos em 1a pessoa: ideia do FP Inertia (MIT), reescrita para o LE. Uma mola criticamente amortecida segue a velocidade
 	// angular da camara e roda o osso da coluna do esqueleto de 1a pessoa (os bracos atrasam-se em relacao a vista).
+	// ------------------------------------------------------------------ v0.43.0: cavalo com movimento moderno (FreeCam)
+	// A direcao das teclas / do analogico e relativa a camara. O cavalo vira para la a uma velocidade limitada e suave e anda PARA A FRENTE
+	// (o vetor de movimento e reescrito com x = 0, sem virar nem andar de lado pelo jogo). S sozinho trava e recua; Shift + S vira 180 graus.
+	// Parado, rodar a camara nao mexe no cavalo. Nada aqui toca na mira do arco (TDM): so o movimento e a direcao do cavalo.
+	namespace HorseMove
+	{
+		static bool s_on = false, s_haveW = false; static double s_prevT = 0; static float s_vel = 0.0f, s_written = 0.0f;
+		static unsigned s_frames = 0, s_over = 0; static int s_logN = 0; static DWORD s_logT = 0; static bool s_warnVec = false;
+		static void Off(const char * why)
+		{
+			if(s_on) { s_on = false; _MESSAGE("mounted-move: OFF (%s) | frames %u, yaw overwritten by the game %u times", why, s_frames, s_over); }
+			g_hmWant = 0; s_vel = 0.0f; s_haveW = false; s_prevT = 0;
+		}
+		static void Work(TESObjectREFR * horse, PlayerCharacter * pc)
+		{
+			float sx = (g_kRight ? 1.0f : 0.0f) - (g_kLeft ? 1.0f : 0.0f), sy = (g_kFwd ? 1.0f : 0.0f) - (g_kBack ? 1.0f : 0.0f);
+			float mag = 1.0f;
+			const DWORD nowT = GetTickCount();
+			const float sl = sqrtf(g_moveStickX * g_moveStickX + g_moveStickY * g_moveStickY);
+			if((DWORD)(nowT - g_moveStickTick) <= 120 && sl >= 0.20f) { sx = g_moveStickX; sy = g_moveStickY; mag = sl > 1.0f ? 1.0f : sl; if(sl > 1.0f) { sx /= sl; sy /= sl; } }
+			else if(sx != 0.0f || sy != 0.0f) { const float l = sqrtf(sx * sx + sy * sy); sx /= l; sy /= l; }
+			if(sx == 0.0f && sy == 0.0f) { g_hmWant = 0; s_vel = 0.0f; s_haveW = false; s_prevT = 0; return; }		// parado: a camara roda, o cavalo nao
+			float o[3], d[3];
+			if(!CameraRay(pc, o, d)) { g_hmWant = 0; return; }
+			const float camYaw = atan2f(d[0], d[1]);
+			const double tn = QpcSec();
+			float dt = s_prevT > 0.0 ? (float)(tn - s_prevT) : 0.016f;
+			s_prevT = tn;
+			if(dt < 0.001f) dt = 0.001f; if(dt > 0.1f) dt = 0.1f;
+			float & yaw = Engine::Rotation(horse).z;
+			if(s_haveW && fabsf(WrapPi(yaw - s_written)) > 0.02f) ++s_over;			// o jogo mexeu no rumo entre duas escritas nossas
+			const bool sprint = g_shiftHeld != 0;
+			const bool backOnly = (sy < 0.0f) && fabsf(sx) < 0.3f && !sprint;		// S: travar e recuar, sem virar
+			float y = mag, err = 0.0f, rate = 0.0f;
+			if(backOnly) { y = -mag; s_vel = 0.0f; }
+			else
+			{
+				const float heading = WrapPi(camYaw + atan2f(sx, sy));
+				err = WrapPi(heading - yaw);
+				const float maxRate = g_cfg.horseTurnDeg * 0.0174533f;
+				float want = err / 0.10f; if(want > maxRate) want = maxRate; if(want < -maxRate) want = -maxRate;		// a 0.1 s do alvo comeca a abrandar
+				float a = dt * g_cfg.horseSmooth; if(a > 1.0f) a = 1.0f;
+				s_vel += (want - s_vel) * a;
+				float step = s_vel * dt;
+				if(fabsf(step) > fabsf(err)) { step = err; s_vel = 0.0f; }
+				yaw = WrapPi(yaw + step);
+				rate = s_vel;
+				// curva apertada: abranda ou vira quase parado
+				const float ae = fabsf(err);
+				const float stop = g_cfg.horseStopDeg * 0.0174533f;
+				if(stop > 0.01f && ae > stop) y = 0.0f;
+				else { const float f = (stop > 0.01f ? ae / stop : ae / 3.14159f); y = mag * (1.0f - g_cfg.horseCurveSlow / 100.0f * (f > 1.0f ? 1.0f : f)); }
+			}
+			s_written = yaw; s_haveW = true;
+			g_hmX = 0.0f; g_hmY = y; g_hmTick = nowT; g_hmWant = 1;
+			if(!s_on) { s_on = true; s_frames = 0; s_over = 0; _MESSAGE("mounted-move: ON | turn %.0f deg/s, smooth %.0f, sharp-turn stop %.0f deg, curve slow %.0f%%", g_cfg.horseTurnDeg, g_cfg.horseSmooth, g_cfg.horseStopDeg, g_cfg.horseCurveSlow); }
+			++s_frames;
+			if(s_logN < 200 && (DWORD)(nowT - s_logT) >= 300)
+			{
+				s_logT = nowT; ++s_logN;
+				_MESSAGE("mounted-move: input %.2f %.2f%s | camera yaw %.0f | horse yaw %.0f | error %.0f deg | turn rate %.0f deg/s | forward %.2f | overwritten %u of %u", sx, sy, backOnly ? " (brake/reverse)" : (sprint ? " (sprint)" : ""), camYaw * 57.2958f, yaw * 57.2958f, err * 57.2958f, rate * 57.2958f, y, s_over, s_frames);
+			}
+		}
+		void Frame()
+		{
+			if(!g_cfg.horseModern || !g_cfg.freeCamEnabled || !g_gameLive) { Off("disabled"); return; }
+			if(!IsMountedCam()) { Off("not mounted"); return; }
+			if(!g_mvFound) { if(!s_warnVec) { s_warnVec = true; _MESSAGE("mounted-move: the movement vector was not learned (MoveVecList in the ini) - the horse cannot be steered"); } g_hmWant = 0; return; }
+			if(g_menuGate || MenuBlocksInput()) { g_hmWant = 0; return; }
+			PlayerCharacter * pc = Engine::Player();
+			if(!pc) return;
+			TESObjectREFR * ref = NULL;
+			__try
+			{
+				UInt32 h = *(UInt32 *)((UInt8 *)pc + 0x5AC);
+				if(h && LookupREFRByHandle(&h, &ref) && ref)
+				{
+					if(ref->formType == kFormType_Character) Work(ref, pc);
+					ref->handleRefObject.DecRefHandle();
+				}
+				else g_hmWant = 0;
+			}
+			__except(EXCEPTION_EXECUTE_HANDLER) { g_hmWant = 0; _MESSAGE("mounted-move: exception - disabled"); g_cfg.horseModern = 0; }
+		}
+	}
+
 	namespace FpInertia
 	{
 		typedef void (__fastcall * UpdFn)(void * self, void * edx, void * arg);
 		typedef void (__thiscall * UpdateNodeFn)(void * node, void * ctx);
 		static UpdFn s_orig = NULL; static bool s_installed = false, s_bad = false;
 		static NiNode * s_fpRoot = NULL; static NiAVObject * s_spine = NULL;
-		static float s_off[3] = { 0, 0, 0 }, s_vel[3] = { 0, 0, 0 };
+		static float s_off[5] = { 0, 0, 0, 0, 0 }, s_vel[5] = { 0, 0, 0, 0, 0 };
 		static float s_prevYaw = 0, s_prevPitch = 0; static double s_prevT = 0; static bool s_havePrev = false;
 		static bool s_applied = false; static float s_saved[9], s_written[9]; static int s_logN = 0; static unsigned s_frames = 0, s_reset = 0;
 
@@ -8746,15 +8881,32 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 			m[3] = sx * sy * cz + cx * sz; m[4] = -sx * sy * sz + cx * cz; m[5] = -sx * cy;
 			m[6] = -cx * sy * cz + sx * sz; m[7] = cx * sy * sz + sx * cz; m[8] = cx * cy;
 		}
+		static float s_savedT[3], s_writtenT[3];
 		static void Restore()
 		{
 			if(!s_applied || !s_spine) { s_applied = false; return; }
 			float * cur = (float *)((UInt8 *)s_spine + 0x20);
+			float * tr = (float *)((UInt8 *)s_spine + 0x44);
 			bool same = true;
 			for(int i = 0; i < 9; ++i) if(fabsf(cur[i] - s_written[i]) > 0.0005f) { same = false; break; }
-			if(same) for(int i = 0; i < 9; ++i) cur[i] = s_saved[i];
+			for(int i = 0; i < 3; ++i) if(fabsf(tr[i] - s_writtenT[i]) > 0.001f) { same = false; break; }
+			if(same) { for(int i = 0; i < 9; ++i) cur[i] = s_saved[i]; for(int i = 0; i < 3; ++i) tr[i] = s_savedT[i]; }
 			s_applied = false;
 		}
+		static void Mul3(float * o, const float * a, const float * b)		// o = a * b (3x3, linhas)
+		{
+			float r[9];
+			for(int i = 0; i < 3; ++i) for(int j = 0; j < 3; ++j) r[i * 3 + j] = a[i * 3 + 0] * b[0 * 3 + j] + a[i * 3 + 1] * b[1 * 3 + j] + a[i * 3 + 2] * b[2 * 3 + j];
+			for(int i = 0; i < 9; ++i) o[i] = r[i];
+		}
+		static void AxisAngle(float * m, const float * ax, float ang)		// rotacao de ang em torno do eixo unitario ax
+		{
+			const float c = cosf(ang), s = sinf(ang), u = 1.0f - c, x = ax[0], y = ax[1], z = ax[2];
+			m[0] = c + x * x * u;     m[1] = x * y * u - z * s; m[2] = x * z * u + y * s;
+			m[3] = y * x * u + z * s; m[4] = c + y * y * u;     m[5] = y * z * u - x * s;
+			m[6] = z * x * u - y * s; m[7] = z * y * u + x * s; m[8] = c + z * z * u;
+		}
+		static float Clampf(float v, float lim) { return v > lim ? lim : (v < -lim ? -lim : v); }
 		static void Step()
 		{
 			if(!g_gameLive || s_bad) return;
@@ -8763,47 +8915,74 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 			NiNode * fp = pc->GetNiRootNode(1);
 			if(!fp) return;
 			if(fp != s_fpRoot) Resolve(fp);
-			if(!s_spine) return;
+			if(!s_spine || !s_spine->m_parent) return;
 			if(!g_cfg.fpInertia) { if(s_applied) Restore(); s_havePrev = false; return; }
 			// 1. desfaz a nossa escrita anterior, se a animacao a deixou ficar
 			Restore();
-			// 2. velocidade angular da camara
-			float o[3], d[3];
-			if(!CameraRay(pc, o, d)) return;
-			const float yaw = atan2f(d[0], d[1]);
-			const float pitch = asinf(d[2] > 1.0f ? 1.0f : (d[2] < -1.0f ? -1.0f : d[2]));
+			// 2. camara: eixos no mundo e velocidade angular
+			PlayerCamera * cam = PlayerCamera::GetSingleton();
+			if(!cam || !cam->cameraNode) return;
+			const NiTransform & ct = cam->cameraNode->m_worldTransform;
+			float right[3], fwd[3], up[3];
+			for(int r = 0; r < 3; ++r) { right[r] = ct.rot.data[r][0]; fwd[r] = ct.rot.data[r][1]; up[r] = ct.rot.data[r][2]; }
+			const float yaw = atan2f(fwd[0], fwd[1]);
+			const float pitch = asinf(fwd[2] > 1.0f ? 1.0f : (fwd[2] < -1.0f ? -1.0f : fwd[2]));
 			const double t = QpcSec();
 			float dt = (float)(t - s_prevT);
 			if(!s_havePrev || dt <= 0.0005f || dt > 0.25f) { s_havePrev = true; s_prevYaw = yaw; s_prevPitch = pitch; s_prevT = t; return; }
 			float yv = WrapPi(yaw - s_prevYaw) / dt, pv = (pitch - s_prevPitch) / dt;
 			s_prevYaw = yaw; s_prevPitch = pitch; s_prevT = t;
-			if(yv > 20.0f) yv = 20.0f; if(yv < -20.0f) yv = -20.0f; if(pv > 20.0f) pv = 20.0f; if(pv < -20.0f) pv = -20.0f;
-			const float k = g_cfg.fpInertiaStrength / 100.0f * (g_cfg.fpInertiaInvert ? -1.0f : 1.0f);
-			const float tgt[3] = { -pv * 0.02f * k, -yv * 0.015f * k, -yv * 0.01f * k };
-			// 3. mola criticamente amortecida (w = 12 rad/s), em passos de no maximo 8 ms
-			const float w = 12.0f;
+			yv = Clampf(yv, 12.0f); pv = Clampf(pv, 12.0f);
+			const bool drawnOk = !g_cfg.fpInertiaNeedWeapon || pc->actorState.IsWeaponDrawn();
+			const float k = drawnOk ? g_cfg.fpInertiaStrength / 100.0f * (g_cfg.fpInertiaInvert ? -1.0f : 1.0f) : 0.0f;
+			// movimento: intencao das teclas / analogico (suave pela mola)
+			float sx = (g_kRight ? 1.0f : 0.0f) - (g_kLeft ? 1.0f : 0.0f), sy = (g_kFwd ? 1.0f : 0.0f) - (g_kBack ? 1.0f : 0.0f);
+			if((DWORD)(GetTickCount() - g_moveStickTick) <= 120 && sqrtf(g_moveStickX * g_moveStickX + g_moveStickY * g_moveStickY) >= 0.20f) { sx = g_moveStickX; sy = g_moveStickY; }
+			const float ml = sqrtf(sx * sx + sy * sy); if(ml > 1.0f) { sx /= ml; sy /= ml; }
+			const float mk = drawnOk ? g_cfg.fpInertiaMove / 100.0f * (g_cfg.fpInertiaInvert ? -1.0f : 1.0f) : 0.0f;
+			const float maxP = g_cfg.fpInertiaMaxPos, maxR = g_cfg.fpInertiaMaxRot * 0.0174533f;
+			// alvos: [0..2] posicao na camara (direita, frente, cima), [3..4] rotacao (em torno de "cima", em torno de "direita")
+			const float tgt[5] = {
+				Clampf(-yv * 2.0f * k - sx * 2.0f * mk, maxP),
+				Clampf(-sy * 1.5f * mk, maxP),
+				Clampf(-pv * 1.5f * k, maxP),
+				Clampf(yv * 0.02f * k, maxR),
+				Clampf(-pv * 0.02f * k, maxR) };
+			// 3. molas criticamente amortecidas (w = rad/s), em passos de no maximo 8 ms
+			const float w = 14.0f;
 			int steps = (int)(dt / 0.008f) + 1; if(steps > 6) steps = 6;
 			const float h = dt / (float)steps;
 			for(int s = 0; s < steps; ++s)
-				for(int a = 0; a < 3; ++a)
+				for(int a = 0; a < 5; ++a)
 				{
 					const float acc = w * w * (tgt[a] - s_off[a]) - 2.0f * w * s_vel[a];
 					s_vel[a] += acc * h; s_off[a] += s_vel[a] * h;
-					if(s_off[a] > 0.05f) { s_off[a] = 0.05f; s_vel[a] = 0.0f; } if(s_off[a] < -0.05f) { s_off[a] = -0.05f; s_vel[a] = 0.0f; }
+					const float lim = (a < 3) ? maxP : maxR;
+					if(s_off[a] > lim) { s_off[a] = lim; s_vel[a] = 0.0f; } if(s_off[a] < -lim) { s_off[a] = -lim; s_vel[a] = 0.0f; }
 				}
-			if(fabsf(s_off[0]) + fabsf(s_off[1]) + fabsf(s_off[2]) < 0.0002f) return;
-			// 4. aplica: local = local * R(offset)
+			float mag = 0.0f; for(int a = 0; a < 5; ++a) mag += fabsf(s_off[a]);
+			if(mag < 0.003f) return;
+			// 4. aplica em coordenadas do mundo (camara) e converte para o espaco local da coluna: local' = P^T * R * P * local; T' = T + P^T * d
+			const float * P = (const float *)((UInt8 *)s_spine->m_parent + 0x54);			// rotacao mundial do pai
+			float Pt[9] = { P[0], P[3], P[6], P[1], P[4], P[7], P[2], P[5], P[8] };
+			float Ry[9], Rp[9], Rw[9], tmp[9], Rl[9];
+			AxisAngle(Ry, up, s_off[3]); AxisAngle(Rp, right, s_off[4]);
+			Mul3(Rw, Rp, Ry);
+			Mul3(tmp, Rw, P); Mul3(Rl, Pt, tmp);
 			float * cur = (float *)((UInt8 *)s_spine + 0x20);
-			float R[9], N[9];
-			Mat(R, s_off[0], s_off[1], s_off[2]);
+			float * tr = (float *)((UInt8 *)s_spine + 0x44);
 			for(int i = 0; i < 9; ++i) s_saved[i] = cur[i];
-			for(int r = 0; r < 3; ++r) for(int c = 0; c < 3; ++c) N[r * 3 + c] = cur[r * 3 + 0] * R[0 * 3 + c] + cur[r * 3 + 1] * R[1 * 3 + c] + cur[r * 3 + 2] * R[2 * 3 + c];
+			for(int i = 0; i < 3; ++i) s_savedT[i] = tr[i];
+			float N[9]; Mul3(N, Rl, cur);
+			float dw[3];
+			for(int r = 0; r < 3; ++r) dw[r] = right[r] * s_off[0] + fwd[r] * s_off[1] + up[r] * s_off[2];
 			for(int i = 0; i < 9; ++i) { cur[i] = N[i]; s_written[i] = N[i]; }
+			for(int r = 0; r < 3; ++r) { tr[r] += Pt[r * 3 + 0] * dw[0] + Pt[r * 3 + 1] * dw[1] + Pt[r * 3 + 2] * dw[2]; s_writtenT[r] = tr[r]; }
 			s_applied = true;
 			struct { float delta; UInt32 flags; } c0 = { 0.0f, 1 };
 			((UpdateNodeFn)0x00AAF320)(s_spine, &c0);
 			++s_frames;
-			if(s_logN < 8) { ++s_logN; _MESSAGE("fp-inertia: applied | camera velocity yaw %.2f pitch %.2f rad/s | offset %.4f %.4f %.4f", yv, pv, s_off[0], s_off[1], s_off[2]); }
+			if(s_logN < 12 && mag > 0.05f && (s_frames % 40) == 0) { ++s_logN; _MESSAGE("fp-inertia: applied | camera velocity yaw %.2f pitch %.2f rad/s | move %.1f %.1f | offsets right %.2f fwd %.2f up %.2f units, rot %.2f %.2f deg", yv, pv, sx, sy, s_off[0], s_off[1], s_off[2], s_off[3] * 57.2958f, s_off[4] * 57.2958f); }
 		}
 		static void __fastcall Hook(void * self, void * edx, void * arg)
 		{
@@ -8830,7 +9009,7 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 			}
 			__except(EXCEPTION_EXECUTE_HANDLER) { _MESSAGE("fp-inertia: exception while installing"); }
 		}
-		static void Forget() { s_fpRoot = NULL; s_spine = NULL; s_applied = false; s_havePrev = false; s_off[0] = s_off[1] = s_off[2] = 0; s_vel[0] = s_vel[1] = s_vel[2] = 0; }
+		static void Forget() { s_fpRoot = NULL; s_spine = NULL; s_applied = false; s_havePrev = false; for(int i = 0; i < 5; ++i) { s_off[i] = 0; s_vel[i] = 0; } }
 	}
 
 	namespace AvMod
@@ -9036,6 +9215,7 @@ void __cdecl DU_AfterCameraUpdate()
 	ApplyCameraHookWrites();
 	OscDiag::Sample();
 	FpBody::Frame();
+	HorseMove::Frame();
 }
 bool __cdecl DU_MoveAllowed()
 {

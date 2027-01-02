@@ -71,6 +71,8 @@ No KHA-OS, carrega numa ação de tecla (por exemplo "Tecla do lock") e prime a 
 ## Camara nos olhos e inercia em 1a pessoa (experimental)
 
 - `FpBody=1`: mantem a 1a pessoa do jogo e mostra tambem o corpo 3D (cabeca e bracos 3D escondidos; ficam os bracos de 1a pessoa). Ideia do Enhanced Camera (LogicDragon) e do Improved Camera SE: agradecimentos aos autores. Codigo proprio, nada copiado. `FpBodyBack` (recuo do corpo), `FpBodyNear` (plano proximo), `FpBodyHideHead`, `FpBodyHideArms`, `FpBodyBackMove` (recuo extra a correr), `FpBodyHands=1` (bracos 3D em vez dos de 1a pessoa), `FpBodyDiag`.
-- `FpInertia=1`: os bracos em 1a pessoa atrasam-se em relacao a vista. Ideia do FP Inertia (MIT, Copyright do autor original), reescrita.
+- `FpInertia=1`: os bracos em 1a pessoa atrasam-se em relacao a vista (molas com posicao e rotacao; `FpInertiaMaxOffset`, `FpInertiaMaxRot`, `FpInertiaMove`, `FpInertiaNeedWeapon`). Ideia do FP Inertia (MIT, Copyright do autor original), reescrita.
 - `OscDiag=1`: diagnostico automatico da oscilacao do corpo; so escreve no log (linhas `osc-diag:`).
 - `AimStableYaw=1`: o corpo encara o centro do alvo, nao o no do esqueleto mais perto (corrige a oscilacao do corpo a curta distancia).
+
+- `HorseModern=1` (perfil FreeCam): o cavalo vira para a direcao das teclas relativa a camara e anda para a frente; S trava e recua, Shift+S vira 180 graus. `HorseTurnSpeed`, `HorseTurnSmooth`, `HorseSharpTurnStop`, `HorseCurveSlow`. O log escreve linhas `mounted-move:`.
