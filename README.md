@@ -75,4 +75,4 @@ No KHA-OS, carrega numa ação de tecla (por exemplo "Tecla do lock") e prime a 
 - `OscDiag=1`: diagnostico automatico da oscilacao do corpo; so escreve no log (linhas `osc-diag:`).
 - `AimStableYaw=1`: o corpo encara o centro do alvo, nao o no do esqueleto mais perto (corrige a oscilacao do corpo a curta distancia).
 
-- `HorseModern=1` (perfil FreeCam): o cavalo vira para a direcao das teclas relativa a camara e anda para a frente; S trava e recua, Shift+S vira 180 graus. `HorseTurnSpeed`, `HorseTurnSmooth`, `HorseSharpTurnStop`, `HorseCurveSlow`. O log escreve linhas `mounted-move:`.
+- `HorseModern=1` (perfil FreeCam): o cavalo vira para a direcao das teclas relativa a camara e anda para a frente; S trava e recua, Shift+S vira 180 graus. `HorseTurnSpeed`, `HorseTurnSmooth`, `HorseSharpTurnStop`, `HorseCurveSlow`. O log escreve linhas `mounted-move:`. Parado, com a direcao a mais de 75 graus, usa as animacoes cannedTurn 90/180 do graph (`HorseCannedTurns`); a tecla do grito montado dispara os ataques do Horsepower (`HorseShoutAttack`: toque = ataque, segurar 0.2-0.4 s = coice).

@@ -243,6 +243,8 @@ namespace
 		float	horseSmooth;		// suavizacao da viragem (1/s)
 		float	horseStopDeg;		// acima deste angulo o cavalo vira quase parado (0 = nunca)
 		float	horseCurveSlow;	// % que abranda nas curvas apertadas
+		int		horseCanned;		// v0.44.0: 1 = curvas com as animacoes CannedTurn do Horsepower (90/180) quando parado
+		int		horseShout;			// v0.44.0: 1 = tecla do grito montado dispara os ataques do Horsepower
 		int		softSelect;			// v0.36.0: escolha do soft target: 0 = intencao (cone), 1 = circulo (o mais perto), 2 = misto (circulo + preferencia pela intencao)
 		float	lockBowFollow;		// v0.36.0: frequencia (rad/s) do seguidor criticamente amortecido do corpo com o arco puxado (0 = antigo)
 		float	arrowSpeedMult;		// v0.35.0: multiplicador da velocidade das flechas/virotes (1 = vanilla)
@@ -490,6 +492,8 @@ namespace
 		{ "HorseTurnSmooth",		'f', &g_cfg.horseSmooth,		10.0f },
 		{ "HorseSharpTurnStop",	'f', &g_cfg.horseStopDeg,		110.0f },
 		{ "HorseCurveSlow",		'f', &g_cfg.horseCurveSlow,	35.0f },
+		{ "HorseCannedTurns",		'i', &g_cfg.horseCanned,		1.0f },
+		{ "HorseShoutAttack",		'i', &g_cfg.horseShout,		1.0f },
 		{ "SoftSelect",			'i', &g_cfg.softSelect,		2.0f },
 		{ "LockBowFollow",			'f', &g_cfg.lockBowFollow,		18.0f },
 		{ "ArrowSpeedMult",		'f', &g_cfg.arrowSpeedMult,	1.0f },
@@ -837,6 +841,7 @@ namespace
 		if(g_cfg.horseTurnDeg < 60.0f) g_cfg.horseTurnDeg = 60.0f; if(g_cfg.horseTurnDeg > 1080.0f) g_cfg.horseTurnDeg = 1080.0f;
 		if(g_cfg.horseSmooth < 2.0f) g_cfg.horseSmooth = 2.0f; if(g_cfg.horseSmooth > 40.0f) g_cfg.horseSmooth = 40.0f;
 		if(g_cfg.horseStopDeg < 0.0f) g_cfg.horseStopDeg = 0.0f; if(g_cfg.horseStopDeg > 179.0f) g_cfg.horseStopDeg = 179.0f;
+		g_cfg.horseCanned = g_cfg.horseCanned ? 1 : 0; g_cfg.horseShout = g_cfg.horseShout ? 1 : 0;
 		if(g_cfg.horseCurveSlow < 0.0f) g_cfg.horseCurveSlow = 0.0f; if(g_cfg.horseCurveSlow > 90.0f) g_cfg.horseCurveSlow = 90.0f;
 		if(g_cfg.jumpBonus < 0) g_cfg.jumpBonus = 0;
 		if(g_cfg.jumpBonus > 1) g_cfg.jumpBonus = 1;
@@ -1849,6 +1854,7 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 	// ------------------------------------------------------------------ botoes
 	bool	g_holdLeft = false, g_holdRight = false, g_holdExtra = false;
 	bool	g_kFwd = false, g_kBack = false, g_kLeft = false, g_kRight = false;
+	volatile LONG g_shoutDown = 0, g_shoutPending = 0; volatile DWORD g_shoutDownAt = 0, g_shoutHeldMs = 0;		// v0.44.0: tecla do grito (ataques montados)
 	DWORD	g_lastHoldEvent = 0;
 	volatile float	g_moveStickX = 0.0f, g_moveStickY = 0.0f;	// analogico de andar (para o alvo por intencao)
 	volatile DWORD	g_moveStickTick = 0;
@@ -8428,6 +8434,11 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 				else if(*control == strings->back)			g_kBack = held;
 				else if(*control == strings->strafeLeft)	g_kLeft = held;
 				else if(*control == strings->strafeRight)	g_kRight = held;
+				if(*control == strings->shout)
+				{
+					if(held && !g_shoutDown) { g_shoutDown = 1; g_shoutDownAt = GetTickCount(); }
+					else if(!held && g_shoutDown) { g_shoutDown = 0; g_shoutHeldMs = GetTickCount() - g_shoutDownAt; g_shoutPending = 1; }
+				}
 				g_moveHeld = (g_kFwd || g_kBack || g_kLeft || g_kRight) ? 1 : 0;
 				// v0.26.1: BeamWalkLeap liga logo ao premir o salto em cima da viga / na zona de borda (antes de o jogo mudar de estado)
 				if(held && *control == strings->jump) InterlockedExchange(&g_envKick, 1);
@@ -8758,20 +8769,65 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 
 	// Inercia dos bracos em 1a pessoa: ideia do FP Inertia (MIT), reescrita para o LE. Uma mola criticamente amortecida segue a velocidade
 	// angular da camara e roda o osso da coluna do esqueleto de 1a pessoa (os bracos atrasam-se em relacao a vista).
-	// ------------------------------------------------------------------ v0.43.0: cavalo com movimento moderno (FreeCam)
-	// A direcao das teclas / do analogico e relativa a camara. O cavalo vira para la a uma velocidade limitada e suave e anda PARA A FRENTE
-	// (o vetor de movimento e reescrito com x = 0, sem virar nem andar de lado pelo jogo). S sozinho trava e recua; Shift + S vira 180 graus.
-	// Parado, rodar a camara nao mexe no cavalo. Nada aqui toca na mira do arco (TDM): so o movimento e a direcao do cavalo.
+	// ------------------------------------------------------------------ v0.44.0: cavalo com movimento moderno (FreeCam)
+	// A direcao das teclas / do analogico e relativa a camara. Parado e com a direcao a mais de 75 graus do focinho, dispara as animacoes
+	// CannedTurn 90/180 do graph do Horsepower (o proprio graph roda o cavalo); a andar, o rumo e escrito por nos (estado proprio, sem
+	// ler de volta o que o jogo mexeu). O vetor de movimento e reescrito com x = 0 (sem andar de lado). S sozinho trava e recua com o rumo
+	// congelado (o graph vanilla tem moveBackward / walkBackRate); Shift + S vira 180. Z (grito) = ataques montados do Horsepower.
 	namespace HorseMove
 	{
-		static bool s_on = false, s_haveW = false; static double s_prevT = 0; static float s_vel = 0.0f, s_written = 0.0f;
-		static unsigned s_frames = 0, s_over = 0; static int s_logN = 0; static DWORD s_logT = 0; static bool s_warnVec = false;
+		enum { N_T90L, N_T90R, N_T180L, N_T180R, N_EXIT, N_KICK, N_REAR, N_ATK1, N_ATK2, N_CANNED, N_COUNT };
+		static BSFixedString * s_nm[N_COUNT] = { NULL };
+		typedef bool (__thiscall * SendFn)(void * holder, const BSFixedString * name);
+		typedef bool (__thiscall * GetBoolFn)(void * holder, const BSFixedString * name, bool * out);
+		static bool s_on = false, s_own = false, s_kickSent = false, s_warnVec = false;
+		static double s_prevT = 0; static float s_vel = 0.0f, s_head = 0.0f, s_written = 0.0f, s_speed = 0.0f, s_px = 0.0f, s_py = 0.0f; static bool s_havePos = false;
+		static int s_dir = 0; static DWORD s_evtT = 0, s_logT = 0; static unsigned s_frames = 0, s_over = 0, s_evts = 0; static int s_logN = 0, s_evtLog = 0;
+		static void MakeNames()		// fora de qualquer __try (o new precisa de desenrolar)
+		{
+			if(s_nm[0]) return;
+			static const char * t[N_COUNT] = { "cannedTurnLeft90", "cannedTurnRight90", "cannedTurnLeft180", "cannedTurnRight180", "_CannedEarlyExit", "Horse_BackKick", "idleRearUp", "attackstart_attack1", "attackstart_attack2", "_Horse_IsCannedTurn" };
+			for(int i = 0; i < N_COUNT; ++i) s_nm[i] = new BSFixedString(t[i]);
+		}
+		static bool Send(Actor * a, int n, const char * why)
+		{
+			void * h = (UInt8 *)a + 0x20;
+			void ** vt = *(void ***)h;
+			const bool ok = ((SendFn)vt[1])(h, s_nm[n]);
+			++s_evts;
+			if(s_evtLog < 120) { ++s_evtLog; _MESSAGE("mounted-move: event '%s' -> %s (%s) | accepted by the graph: %d", (const char *)s_nm[n]->data, a == (Actor *)Engine::Player() ? "rider" : "horse", why, (int)ok); }
+			return ok;
+		}
+		static bool Canned(Actor * a)
+		{
+			bool v = false;
+			void * h = (UInt8 *)a + 0x20;
+			void ** vt = *(void ***)h;
+			((GetBoolFn)vt[0x12])(h, s_nm[N_CANNED], &v);
+			return v;
+		}
 		static void Off(const char * why)
 		{
-			if(s_on) { s_on = false; _MESSAGE("mounted-move: OFF (%s) | frames %u, yaw overwritten by the game %u times", why, s_frames, s_over); }
-			g_hmWant = 0; s_vel = 0.0f; s_haveW = false; s_prevT = 0;
+			if(s_on) { s_on = false; _MESSAGE("mounted-move: OFF (%s) | frames %u, yaw overwritten by the game %u times, events sent %u", why, s_frames, s_over, s_evts); }
+			g_hmWant = 0; s_vel = 0.0f; s_own = false; s_prevT = 0; s_dir = 0; s_havePos = false;
+			if(!why || strcmp(why, "menu")) { g_shoutPending = 0; s_kickSent = false; }
 		}
-		static void Work(TESObjectREFR * horse, PlayerCharacter * pc)
+		static void Shout(Actor * horse, PlayerCharacter * pc)
+		{
+			if(!g_cfg.horseShout) { g_shoutPending = 0; return; }
+			if(g_shoutDown && !s_kickSent)
+			{
+				const DWORD held = GetTickCount() - g_shoutDownAt;
+				if(held > 200 && held <= 400) { s_kickSent = true; Send(horse, N_KICK, "shout held"); }
+			}
+			if(!g_shoutDown) s_kickSent = false;
+			if(g_shoutPending)
+			{
+				g_shoutPending = 0;
+				if(g_shoutHeldMs < 200) { Send(pc, N_REAR, "shout tap"); Send(horse, N_ATK2, "shout tap"); }
+			}
+		}
+		static void Work(Actor * horse, PlayerCharacter * pc)
 		{
 			float sx = (g_kRight ? 1.0f : 0.0f) - (g_kLeft ? 1.0f : 0.0f), sy = (g_kFwd ? 1.0f : 0.0f) - (g_kBack ? 1.0f : 0.0f);
 			float mag = 1.0f;
@@ -8779,63 +8835,105 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 			const float sl = sqrtf(g_moveStickX * g_moveStickX + g_moveStickY * g_moveStickY);
 			if((DWORD)(nowT - g_moveStickTick) <= 120 && sl >= 0.20f) { sx = g_moveStickX; sy = g_moveStickY; mag = sl > 1.0f ? 1.0f : sl; if(sl > 1.0f) { sx /= sl; sy /= sl; } }
 			else if(sx != 0.0f || sy != 0.0f) { const float l = sqrtf(sx * sx + sy * sy); sx /= l; sy /= l; }
-			if(sx == 0.0f && sy == 0.0f) { g_hmWant = 0; s_vel = 0.0f; s_haveW = false; s_prevT = 0; return; }		// parado: a camara roda, o cavalo nao
-			float o[3], d[3];
-			if(!CameraRay(pc, o, d)) { g_hmWant = 0; return; }
-			const float camYaw = atan2f(d[0], d[1]);
 			const double tn = QpcSec();
 			float dt = s_prevT > 0.0 ? (float)(tn - s_prevT) : 0.016f;
 			s_prevT = tn;
 			if(dt < 0.001f) dt = 0.001f; if(dt > 0.1f) dt = 0.1f;
-			float & yaw = Engine::Rotation(horse).z;
-			if(s_haveW && fabsf(WrapPi(yaw - s_written)) > 0.02f) ++s_over;			// o jogo mexeu no rumo entre duas escritas nossas
+			// velocidade real do cavalo no plano (graus de liberdade: nao depende do graph)
+			const float hx = ((TESObjectREFR *)horse)->pos.x, hy = ((TESObjectREFR *)horse)->pos.y;
+			if(s_havePos) { const float ddx = hx - s_px, ddy = hy - s_py; const float v = sqrtf(ddx * ddx + ddy * ddy) / dt; s_speed += (v - s_speed) * (dt * 12.0f > 1.0f ? 1.0f : dt * 12.0f); }
+			s_px = hx; s_py = hy; s_havePos = true;
+			const bool canned = g_cfg.horseCanned ? Canned(horse) : false;
+			if(sx == 0.0f && sy == 0.0f)		// parado: a camara roda, o cavalo nao
+			{
+				if(canned && (DWORD)(nowT - s_evtT) > 150) { s_evtT = nowT; Send(horse, N_EXIT, "keys released during a turn"); }
+				g_hmWant = 0; s_vel = 0.0f; s_own = false; s_dir = 0;
+				return;
+			}
+			float o[3], d[3];
+			if(!CameraRay(pc, o, d)) { g_hmWant = 0; return; }
+			const float camYaw = atan2f(d[0], d[1]);
+			float & yaw = Engine::Rotation((TESObjectREFR *)horse).z;
+			if(!s_own) { s_head = yaw; s_written = yaw; s_own = true; s_vel = 0.0f; s_dir = 0; }
+			else if(fabsf(WrapPi(yaw - s_written)) > 0.02f) ++s_over;			// o jogo mexeu no rumo entre duas escritas nossas
 			const bool sprint = g_shiftHeld != 0;
 			const bool backOnly = (sy < 0.0f) && fabsf(sx) < 0.3f && !sprint;		// S: travar e recuar, sem virar
-			float y = mag, err = 0.0f, rate = 0.0f;
-			if(backOnly) { y = -mag; s_vel = 0.0f; }
+			float y = mag, err = 0.0f, rate = 0.0f; const char * mode = "steer";
+			if(backOnly)
+			{
+				if(canned && (DWORD)(nowT - s_evtT) > 150) { s_evtT = nowT; Send(horse, N_EXIT, "S pressed during a turn"); }
+				yaw = s_head; s_written = s_head; s_vel = 0.0f;		// rumo congelado: o jogo nao vira o cavalo 180 graus
+				y = (s_speed > 120.0f) ? 0.0f : -mag;			// primeiro trava, depois recua
+				mode = (y == 0.0f) ? "brake" : "reverse";
+			}
 			else
 			{
 				const float heading = WrapPi(camYaw + atan2f(sx, sy));
 				err = WrapPi(heading - yaw);
-				const float maxRate = g_cfg.horseTurnDeg * 0.0174533f;
-				float want = err / 0.10f; if(want > maxRate) want = maxRate; if(want < -maxRate) want = -maxRate;		// a 0.1 s do alvo comeca a abrandar
-				float a = dt * g_cfg.horseSmooth; if(a > 1.0f) a = 1.0f;
-				s_vel += (want - s_vel) * a;
-				float step = s_vel * dt;
-				if(fabsf(step) > fabsf(err)) { step = err; s_vel = 0.0f; }
-				yaw = WrapPi(yaw + step);
-				rate = s_vel;
-				// curva apertada: abranda ou vira quase parado
-				const float ae = fabsf(err);
-				const float stop = g_cfg.horseStopDeg * 0.0174533f;
-				if(stop > 0.01f && ae > stop) y = 0.0f;
-				else { const float f = (stop > 0.01f ? ae / stop : ae / 3.14159f); y = mag * (1.0f - g_cfg.horseCurveSlow / 100.0f * (f > 1.0f ? 1.0f : f)); }
+				if(canned)		// o proprio graph esta a rodar o cavalo: nao escrevemos o rumo
+				{
+					s_head = yaw; s_written = yaw; s_vel = 0.0f; y = 0.0f; mode = "canned turn";
+					if(fabsf(err) < 0.6f && (DWORD)(nowT - s_evtT) > 150) { s_evtT = nowT; Send(horse, N_EXIT, "already facing the target"); }
+				}
+				else if(g_cfg.horseCanned && s_speed < 200.0f && fabsf(err) > 1.309f)		// parado e a mais de 75 graus: animacao de curva do Horsepower
+				{
+					s_head = yaw; s_written = yaw; s_vel = 0.0f; y = 0.0f; mode = "start canned turn";
+					if((DWORD)(nowT - s_evtT) > 450)
+					{
+						s_evtT = nowT;
+						const bool left = err < 0.0f, big = fabsf(err) > 2.094f;
+						Send(horse, big ? (left ? N_T180L : N_T180R) : (left ? N_T90L : N_T90R), "stopped, target far from the horse heading");
+					}
+				}
+				else
+				{
+					float e = err;
+					if(fabsf(e) > 2.7f) { if(s_dir == 0) s_dir = e > 0.0f ? 1 : -1; e = s_dir * fabsf(e); }		// sem inversao de sinal perto dos 180 graus
+					else if(fabsf(e) < 2.4f) s_dir = 0;
+					const float maxRate = g_cfg.horseTurnDeg * 0.0174533f;
+					float want = e / 0.10f; if(want > maxRate) want = maxRate; if(want < -maxRate) want = -maxRate;		// a 0.1 s do alvo comeca a abrandar
+					float a = dt * g_cfg.horseSmooth; if(a > 1.0f) a = 1.0f;
+					s_vel += (want - s_vel) * a;
+					float step = s_vel * dt;
+					if(fabsf(step) > fabsf(e)) { step = e; s_vel = 0.0f; }
+					s_head = WrapPi(s_head + step);
+					yaw = s_head; s_written = s_head;
+					rate = s_vel;
+					const float ae = fabsf(err);
+					const float stop = g_cfg.horseStopDeg * 0.0174533f;
+					if(stop > 0.01f && ae > stop) y = 0.0f;
+					else { const float f = (stop > 0.01f ? ae / stop : ae / 3.14159f); y = mag * (1.0f - g_cfg.horseCurveSlow / 100.0f * (f > 1.0f ? 1.0f : f)); }
+				}
 			}
-			s_written = yaw; s_haveW = true;
 			g_hmX = 0.0f; g_hmY = y; g_hmTick = nowT; g_hmWant = 1;
-			if(!s_on) { s_on = true; s_frames = 0; s_over = 0; _MESSAGE("mounted-move: ON | turn %.0f deg/s, smooth %.0f, sharp-turn stop %.0f deg, curve slow %.0f%%", g_cfg.horseTurnDeg, g_cfg.horseSmooth, g_cfg.horseStopDeg, g_cfg.horseCurveSlow); }
+			if(!s_on) { s_on = true; s_frames = 0; s_over = 0; _MESSAGE("mounted-move: ON | turn %.0f deg/s, smooth %.0f, sharp-turn stop %.0f deg, curve slow %.0f%%, canned turns %d, shout attack %d", g_cfg.horseTurnDeg, g_cfg.horseSmooth, g_cfg.horseStopDeg, g_cfg.horseCurveSlow, g_cfg.horseCanned, g_cfg.horseShout); }
 			++s_frames;
-			if(s_logN < 200 && (DWORD)(nowT - s_logT) >= 300)
+			if(s_logN < 260 && (DWORD)(nowT - s_logT) >= 250)
 			{
 				s_logT = nowT; ++s_logN;
-				_MESSAGE("mounted-move: input %.2f %.2f%s | camera yaw %.0f | horse yaw %.0f | error %.0f deg | turn rate %.0f deg/s | forward %.2f | overwritten %u of %u", sx, sy, backOnly ? " (brake/reverse)" : (sprint ? " (sprint)" : ""), camYaw * 57.2958f, yaw * 57.2958f, err * 57.2958f, rate * 57.2958f, y, s_over, s_frames);
+				_MESSAGE("mounted-move: input %.2f %.2f%s | %s | camera yaw %.0f | horse yaw %.0f | error %.0f deg | turn rate %.0f deg/s | speed %.0f | canned %d | forward %.2f | overwritten %u of %u", sx, sy, sprint ? " (sprint)" : "", mode, camYaw * 57.2958f, yaw * 57.2958f, err * 57.2958f, rate * 57.2958f, s_speed, (int)canned, y, s_over, s_frames);
 			}
 		}
 		void Frame()
 		{
 			if(!g_cfg.horseModern || !g_cfg.freeCamEnabled || !g_gameLive) { Off("disabled"); return; }
 			if(!IsMountedCam()) { Off("not mounted"); return; }
-			if(!g_mvFound) { if(!s_warnVec) { s_warnVec = true; _MESSAGE("mounted-move: the movement vector was not learned (MoveVecList in the ini) - the horse cannot be steered"); } g_hmWant = 0; return; }
-			if(g_menuGate || MenuBlocksInput()) { g_hmWant = 0; return; }
+			if(g_menuGate || MenuBlocksInput()) { g_hmWant = 0; s_own = false; g_shoutPending = 0; return; }
 			PlayerCharacter * pc = Engine::Player();
 			if(!pc) return;
+			MakeNames();
 			TESObjectREFR * ref = NULL;
 			__try
 			{
 				UInt32 h = *(UInt32 *)((UInt8 *)pc + 0x5AC);
 				if(h && LookupREFRByHandle(&h, &ref) && ref)
 				{
-					if(ref->formType == kFormType_Character) Work(ref, pc);
+					if(ref->formType == kFormType_Character)
+					{
+						Shout((Actor *)ref, pc);
+						if(!g_mvFound) { if(!s_warnVec) { s_warnVec = true; _MESSAGE("mounted-move: the movement vector was not learned (MoveVecList in the ini) - the horse cannot be steered"); } g_hmWant = 0; }
+						else Work((Actor *)ref, pc);
+					}
 					ref->handleRefObject.DecRefHandle();
 				}
 				else g_hmWant = 0;
