@@ -224,6 +224,10 @@ namespace
 		int		fpBody;				// v0.42.0 EXPERIMENTAL: 1 = corpo 3D visivel na 1a pessoa do jogo
 		int		fpBodyHideHead;		// v0.42.0: 1 = esconde a cabeca (e capacete) do corpo 3D
 		int		fpBodyHideArms;		// v0.42.0: 1 = esconde os bracos do corpo 3D (ficam os bracos de 1a pessoa)
+		int		fpBodyHands;		// v0.42.2: 1 = esconde os bracos de 1a pessoa e mostra os 3D
+		int		fpBodyDiag;			// v0.42.2: 1 = linhas de diagnostico por marcha
+		float	fpBodyBackMove;		// recuo extra ao correr/sprint
+		float	fpBodyZLimit;		// maximo de ajuste vertical do corpo
 		float	fpBodyBack;			// v0.42.1: quanto o corpo recua em relacao a camara (unidades)
 		float	fpBodyNear;			// v0.42.0: fNearDistance na 1a pessoa com o corpo visivel
 		int		aimStableYaw;		// v0.41.0: 1 = o corpo encara o CENTRO do alvo (estavel), nao o no do esqueleto mais perto (que saltava com a animacao)
@@ -456,9 +460,13 @@ namespace
 		{ "JumpMoveMult",			'f', &g_cfg.jumpMoveMult,		1.0f },
 		{ "OscDiag",				'i', &g_cfg.oscDiag,			1.0f },
 		{ "FpBody",				'i', &g_cfg.fpBody,			0.0f },
-		{ "FpBodyHideHead",		'i', &g_cfg.fpBodyHideHead,	1.0f },
+		{ "FpBodyHideHead",		'i', &g_cfg.fpBodyHideHead,	0.0f },
 		{ "FpBodyHideArms",		'i', &g_cfg.fpBodyHideArms,	1.0f },
 		{ "FpBodyNear",			'f', &g_cfg.fpBodyNear,		5.0f },
+		{ "FpBodyHands",		'i', &g_cfg.fpBodyHands,		0.0f },
+		{ "FpBodyDiag",			'i', &g_cfg.fpBodyDiag,		1.0f },
+		{ "FpBodyBackMove",		'f', &g_cfg.fpBodyBackMove,	8.0f },
+		{ "FpBodyZLimit",		'f', &g_cfg.fpBodyZLimit,		3.0f },
 		{ "FpBodyBack",			'f', &g_cfg.fpBodyBack,		8.0f },
 		{ "AimStableYaw",			'i', &g_cfg.aimStableYaw,		1.0f },
 		{ "FpInertia",				'i', &g_cfg.fpInertia,			0.0f },
@@ -797,6 +805,10 @@ namespace
 		if(g_cfg.jumpMoveMult > 4.0f) g_cfg.jumpMoveMult = 4.0f;
 		if(g_cfg.fpBodyNear < 1.0f) g_cfg.fpBodyNear = 1.0f;
 		if(g_cfg.fpBodyNear > 15.0f) g_cfg.fpBodyNear = 15.0f;
+		if(g_cfg.fpBodyBackMove < 0.0f) g_cfg.fpBodyBackMove = 0.0f;
+		if(g_cfg.fpBodyBackMove > 30.0f) g_cfg.fpBodyBackMove = 30.0f;
+		if(g_cfg.fpBodyZLimit < 0.0f) g_cfg.fpBodyZLimit = 0.0f;
+		if(g_cfg.fpBodyZLimit > 30.0f) g_cfg.fpBodyZLimit = 30.0f;
 		if(g_cfg.fpBodyBack < -20.0f) g_cfg.fpBodyBack = -20.0f;
 		if(g_cfg.fpBodyBack > 40.0f) g_cfg.fpBodyBack = 40.0f;
 		if(g_cfg.fpInertiaStrength < 0.0f) g_cfg.fpInertiaStrength = 0.0f;
@@ -8498,6 +8510,8 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 		static float s_orig[7] = { 1, 1, 1, 1, 1, 1, 1 };
 		static bool s_active = false, s_bad = false, s_nearOn = false, s_nearTried = false;
 		static float s_nearOrig = 0.0f; static float * s_nearPtr = NULL;
+		static NiNode * s_fpRoot = NULL; static NiAVObject * s_fa[2] = { NULL, NULL }; static float s_faOrig[2] = { 1, 1 }; static bool s_fpHidden = false;
+		static float s_backCur = -1000.0f; static DWORD s_diagTick = 0, s_backTick = 0; static int s_diagN = 0;
 		static DWORD s_lastTick = 0; static volatile LONG s_taskQueued = 0;
 		static int s_logN = 0; static unsigned s_frames = 0;
 
@@ -8532,6 +8546,25 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 			_MESSAGE("fp-body: third-person skeleton resolved | head %s | left arm %s | right arm %s | weapon-back %s | bow %s | quiver %s | eye %s",
 					 s_n[0] ? "ok" : "NOT FOUND", s_n[1] ? "ok" : "NOT FOUND", s_n[2] ? "ok" : "NOT FOUND", s_n[3] ? "ok" : "-", s_n[4] ? "ok" : "-", s_n[5] ? "ok" : "-", s_n[6] ? "ok" : "NOT FOUND (head used)");
 		}
+		static NiAVObject * FindByName(NiNode * root, const char * name)
+		{
+			NiNode * stack[96]; int sp = 0, visited = 0;
+			stack[sp++] = root;
+			while(sp > 0 && visited < 900)
+			{
+				NiNode * nd = stack[--sp]; ++visited;
+				if(nd->m_name && strstr(nd->m_name, name)) return nd;
+				const NiTArray<NiAVObject *> & ch = nd->m_children;
+				for(UInt16 i = 0; i < ch.m_emptyRunStart && sp < 94; ++i)
+				{
+					NiAVObject * c = ch.m_data[i];
+					if(!c) continue;
+					NiNode * cn = c->GetAsNiNode();
+					if(cn) stack[sp++] = cn;
+				}
+			}
+			return NULL;
+		}
 		static void SetNear(bool on)
 		{
 			if(!s_nearTried) { s_nearTried = true; s_nearPtr = FindIniSettingValue("fNearDistance:Display"); if(s_nearPtr) { s_nearOrig = *s_nearPtr; _MESSAGE("fp-body: fNearDistance found (game value %.1f)", s_nearOrig); } else _MESSAGE("fp-body: fNearDistance NOT found"); }
@@ -8541,9 +8574,20 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 		}
 		static void Restore()		// ao sair da 1a pessoa: so o plano proximo (escalas e posicao sao repostas a cada frame)
 		{
-			__try { SetNear(false); }
+			__try
+			{
+				SetNear(false);
+				if(s_fpHidden)
+				{
+					PlayerCharacter * pc = Engine::Player();
+					NiNode * fr = pc ? pc->GetNiRootNode(1) : NULL;
+					if(fr && fr == s_fpRoot) for(int i = 0; i < 2; ++i) if(s_fa[i]) *ScalePtr(s_fa[i]) = s_faOrig[i];
+					s_fpHidden = false;
+				}
+				s_backCur = -1000.0f;
+			}
 			__except(EXCEPTION_EXECUTE_HANDLER) { }
-			if(s_active) _MESSAGE("fp-body: left first person - near distance restored");
+			if(s_active) _MESSAGE("fp-body: left first person - near distance and first-person arms restored");
 			s_active = false;
 		}
 		// Corre uma vez por frame da 1a pessoa, DEPOIS do update da camara (como o Improved Camera SE). Metodo dele: muda temporariamente as escalas
@@ -8569,31 +8613,70 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 				float sv[7];
 				for(int i = 0; i < 7; ++i) sv[i] = s_n[i] ? *ScalePtr(s_n[i]) : 1.0f;
 				if(g_cfg.fpBodyHideHead && s_n[0]) *ScalePtr(s_n[0]) = 0.001f;
-				if(g_cfg.fpBodyHideArms) { if(s_n[1]) *ScalePtr(s_n[1]) = 0.001f; if(s_n[2]) *ScalePtr(s_n[2]) = 0.001f; }
+				if(g_cfg.fpBodyHideArms && !g_cfg.fpBodyHands) { if(s_n[1]) *ScalePtr(s_n[1]) = 0.001f; if(s_n[2]) *ScalePtr(s_n[2]) = 0.001f; }
 				for(int i = 3; i < 6; ++i) if(s_n[i]) *ScalePtr(s_n[i]) = 0.001f;		// arma/arco/aljava nas costas (cortam a camara)
 				// 2. posicao temporaria: o olho do corpo vai para a posicao da camara, recuado fpBodyBack na direccao do corpo (delta, sem acumular)
 				float * tr = (float *)((UInt8 *)root + 0x44);			// m_localTransform.pos
 				const float saveT[3] = { tr[0], tr[1], tr[2] };
 				NiAVObject * ref = s_n[6] ? s_n[6] : s_n[0];
 				float dl[3] = { 0, 0, 0 };
+				UInt32 gait = 0; float headCamDist = -1.0f, eyeCamH = -1.0f;
+				__try { gait = *(const UInt32 *)((UInt32)pc + 0x68) & 0x7C0; } __except(EXCEPTION_EXECUTE_HANDLER) { }
 				if(ref)
 				{
 					const NiTransform & ct = cam->cameraNode->m_worldTransform;
 					const float yaw = pc->rot.z;
+					// recuo: o base mais um extra ao correr / sprint (suavizado), para a cabeca nao ficar a frente da camera
+					const float want = g_cfg.fpBodyBack + ((gait & 0x180) ? g_cfg.fpBodyBackMove : 0.0f);
+					const DWORD nowT = GetTickCount();
+					if(s_backCur < -900.0f) s_backCur = want;
+					else { float dt = (float)(DWORD)(nowT - s_backTick) * 0.001f; if(dt > 0.2f) dt = 0.2f; float a = dt * 8.0f; if(a > 1.0f) a = 1.0f; s_backCur += (want - s_backCur) * a; }
+					s_backTick = nowT;
 					const float wx = *(float *)((UInt8 *)ref + 0x78), wy = *(float *)((UInt8 *)ref + 0x7C), wz = *(float *)((UInt8 *)ref + 0x80);
-					dl[0] = (ct.pos.x - sinf(yaw) * g_cfg.fpBodyBack) - wx;
-					dl[1] = (ct.pos.y - cosf(yaw) * g_cfg.fpBodyBack) - wy;
+					dl[0] = (ct.pos.x - sinf(yaw) * s_backCur) - wx;
+					dl[1] = (ct.pos.y - cosf(yaw) * s_backCur) - wy;
 					dl[2] = ct.pos.z - wz;
+					if(dl[2] > g_cfg.fpBodyZLimit) dl[2] = g_cfg.fpBodyZLimit; if(dl[2] < -g_cfg.fpBodyZLimit) dl[2] = -g_cfg.fpBodyZLimit;		// altura quase fixa (como o ICSE)
 					const float len = sqrtf(dl[0] * dl[0] + dl[1] * dl[1] + dl[2] * dl[2]);
 					if(len > 60.0f) { const float k = 60.0f / len; dl[0] *= k; dl[1] *= k; dl[2] *= k; }		// seguranca: nunca salta longe
 					tr[0] += dl[0]; tr[1] += dl[1]; tr[2] += dl[2];
+					if(s_n[0]) { const float hx = *(float *)((UInt8 *)s_n[0] + 0x78) - ct.pos.x, hy = *(float *)((UInt8 *)s_n[0] + 0x7C) - ct.pos.y, hz = *(float *)((UInt8 *)s_n[0] + 0x80) - ct.pos.z; headCamDist = sqrtf(hx * hx + hy * hy + hz * hz); }
+					eyeCamH = sqrtf((wx - ct.pos.x) * (wx - ct.pos.x) + (wy - ct.pos.y) * (wy - ct.pos.y));
 				}
 				// 3. recalcula o esqueleto com isto e repoe os valores locais
 				struct { float delta; UInt32 flags; } c0 = { 0.0f, 0 };
 				((UpdateNodeFn)0x00AAF320)(root, &c0);
 				tr[0] = saveT[0]; tr[1] = saveT[1]; tr[2] = saveT[2];
 				for(int i = 0; i < 7; ++i) if(s_n[i]) *ScalePtr(s_n[i]) = sv[i];
+				// bracos de 1a pessoa: escondidos de forma persistente (como o ICSE) quando se usam as maos 3D
+				{
+					NiNode * fr = pc->GetNiRootNode(1);
+					if(fr && fr != s_fpRoot) { s_fpRoot = fr; s_fpHidden = false; s_fa[0] = FindByName(fr, "L UpperArm [LUar]"); s_fa[1] = FindByName(fr, "R UpperArm [RUar]"); for(int i = 0; i < 2; ++i) { const float sc = s_fa[i] ? *ScalePtr(s_fa[i]) : 1.0f; s_faOrig[i] = (sc > 0.01f && sc < 100.0f) ? sc : 1.0f; } _MESSAGE("fp-body: first-person skeleton resolved | left arm %s | right arm %s", s_fa[0] ? "ok" : "NOT FOUND", s_fa[1] ? "ok" : "NOT FOUND"); }
+					if(fr && fr == s_fpRoot)
+					{
+						if(g_cfg.fpBodyHands)
+						{
+							for(int i = 0; i < 2; ++i) if(s_fa[i]) *ScalePtr(s_fa[i]) = 0.001f;
+							struct { float delta; UInt32 flags; } c1 = { 0.0f, 0 };
+							((UpdateNodeFn)0x00AAF320)(fr, &c1);
+							s_fpHidden = true;
+						}
+						else if(s_fpHidden)
+						{
+							for(int i = 0; i < 2; ++i) if(s_fa[i]) *ScalePtr(s_fa[i]) = s_faOrig[i];
+							struct { float delta; UInt32 flags; } c1 = { 0.0f, 0 };
+							((UpdateNodeFn)0x00AAF320)(fr, &c1);
+							s_fpHidden = false;
+						}
+					}
+				}
 				SetNear(true);
+				if(g_cfg.fpBodyDiag && s_diagN < 500 && (DWORD)(GetTickCount() - s_diagTick) >= 300)
+				{
+					s_diagTick = GetTickCount(); ++s_diagN;
+					const char * gn = (gait & 0x100) ? "sprint" : (gait & 0x200) ? "sneak" : (gait & 0x400) ? "swim" : (gait & 0x80) ? "run" : (gait & 0x40) ? "walk" : "idle";
+					_MESSAGE("fp-body-diag: %s | back %.1f | delta %.1f %.1f %.1f | head-camera distance %.1f | eye-camera horizontal %.1f", gn, s_backCur, dl[0], dl[1], dl[2], headCamDist, eyeCamH);
+				}
 				if(!s_active) { s_active = true; _MESSAGE("fp-body: first person entered | body root flags before %08X after %08X", (unsigned)before, (unsigned)*fl); }
 				++s_frames;
 				if(s_logN < 10 || (s_frames % 3000) == 0)
@@ -8621,7 +8704,7 @@ bool InFreeCam() { return g_cfg.freeCamEnabled != 0; }
 			if((DWORD)(GetTickCount() - s_lastTick) < 400) return;		// o gancho da 1a pessoa parou: ja nao estamos nela
 			if(g_taskIface && InterlockedExchange(&s_taskQueued, 1) == 0) g_taskIface->AddTask(new RestoreTask());
 		}
-		static void Forget() { s_root = NULL; for(int i = 0; i < 7; ++i) s_n[i] = NULL; s_active = false; s_nearTried = false; s_nearPtr = NULL; s_nearOn = false; }
+		static void Forget() { s_fpRoot = NULL; s_fpHidden = false; s_fa[0] = s_fa[1] = NULL; s_backCur = -1000.0f; s_root = NULL; for(int i = 0; i < 7; ++i) s_n[i] = NULL; s_active = false; s_nearTried = false; s_nearPtr = NULL; s_nearOn = false; }
 	}
 
 	// Inercia dos bracos em 1a pessoa: ideia do FP Inertia (MIT), reescrita para o LE. Uma mola criticamente amortecida segue a velocidade
