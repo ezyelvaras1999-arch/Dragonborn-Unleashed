@@ -70,7 +70,7 @@ No KHA-OS, carrega numa ação de tecla (por exemplo "Tecla do lock") e prime a 
 
 ## Camara nos olhos e inercia em 1a pessoa (experimental)
 
-- `FpBody=1`: mantem a 1a pessoa do jogo e mostra tambem o corpo 3D (cabeca e bracos 3D escondidos; ficam os bracos de 1a pessoa). Ideia do Enhanced Camera (LogicDragon) e do Improved Camera SE: agradecimentos aos autores. Codigo proprio, nada copiado.
+- `FpBody=1`: mantem a 1a pessoa do jogo e mostra tambem o corpo 3D (cabeca e bracos 3D escondidos; ficam os bracos de 1a pessoa). Ideia do Enhanced Camera (LogicDragon) e do Improved Camera SE: agradecimentos aos autores. Codigo proprio, nada copiado. `FpBodyBack` (recuo do corpo), `FpBodyNear` (plano proximo), `FpBodyHideHead`, `FpBodyHideArms`.
 - `FpInertia=1`: os bracos em 1a pessoa atrasam-se em relacao a vista. Ideia do FP Inertia (MIT, Copyright do autor original), reescrita.
 - `OscDiag=1`: diagnostico automatico da oscilacao do corpo; so escreve no log (linhas `osc-diag:`).
 - `AimStableYaw=1`: o corpo encara o centro do alvo, nao o no do esqueleto mais perto (corrige a oscilacao do corpo a curta distancia).
